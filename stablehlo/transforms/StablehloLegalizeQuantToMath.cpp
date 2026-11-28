@@ -13,16 +13,22 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ==============================================================================*/
 
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <cstdlib>
+#include <initializer_list>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
 
 #include "llvm/ADT/APFloat.h"
+#include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/SmallVectorExtras.h"
+#include "llvm/Support/MathExtras.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Func/Transforms/FuncConversions.h"
 #include "mlir/Dialect/Quant/IR/Quant.h"
@@ -72,6 +78,18 @@ quant::UniformQuantizedPerAxisType getPerAxisType(Type type) {
   return cast<quant::UniformQuantizedPerAxisType>(getElementTypeOrSelf(type));
 }
 
+bool isFullSignedI32(QuantType q) {
+  return q.isSigned() && q.getStorageTypeIntegralWidth() == 32 &&
+         q.getStorageTypeMin() == std::numeric_limits<int32_t>::min() &&
+         q.getStorageTypeMax() == std::numeric_limits<int32_t>::max();
+}
+
+Type getQuantAccType(OpBuilder& b, QuantType q) {
+  return !q.isSigned() && q.getStorageTypeIntegralWidth() == 32
+             ? b.getI64Type()
+             : b.getI32Type();
+}
+
 // Extracts scale and zero point info from input quant type info.
 void getQuantizationParams(OpBuilder& builder, Location loc,
                            QuantType quantType, Type scaleType, Value& scales,
@@ -86,13 +104,12 @@ void getQuantizationParams(OpBuilder& builder, Location loc,
     if (outputZeroPointInFp) {
       zeroPoints = stablehlo::ConstantOp::create(
           builder, loc,
-          builder.getF32FloatAttr(
-              static_cast<float>(quantPerTensorType.getZeroPoint())));
+          builder.getFloatAttr(scaleType, quantPerTensorType.getZeroPoint()));
     } else {
       zeroPoints = stablehlo::ConstantOp::create(
           builder, loc,
-          builder.getI32IntegerAttr(
-              static_cast<int32_t>(quantPerTensorType.getZeroPoint())));
+          builder.getIntegerAttr(getQuantAccType(builder, quantType),
+                                 quantPerTensorType.getZeroPoint()));
     }
   } else {
     auto quantPerAxisType = getPerAxisType(quantType);
@@ -106,30 +123,25 @@ void getQuantizationParams(OpBuilder& builder, Location loc,
                 {static_cast<int64_t>(quantPerAxisType.getScales().size())},
                 scaleType),
             scalesVec));
+    ArrayRef<int64_t> rawZps = quantPerAxisType.getZeroPoints();
+    int64_t n = rawZps.size();
+    Type zpTy =
+        outputZeroPointInFp ? scaleType : getQuantAccType(builder, quantType);
+    auto vecTy = RankedTensorType::get({n}, zpTy);
     if (outputZeroPointInFp) {
-      SmallVector<float> zeroPointsVec;
-      for (auto zeroPoint : quantPerAxisType.getZeroPoints())
-        zeroPointsVec.push_back(zeroPoint);
+      auto zps = llvm::map_to_vector(rawZps, [&](int64_t z) {
+        return builder.getFloatAttr(scaleType, static_cast<double>(z))
+            .getValue();
+      });
       zeroPoints = stablehlo::ConstantOp::create(
-          builder, loc,
-          DenseFPElementsAttr::get(
-              RankedTensorType::get(
-                  {static_cast<int64_t>(
-                      quantPerAxisType.getZeroPoints().size())},
-                  builder.getF32Type()),
-              zeroPointsVec));
+          builder, loc, DenseFPElementsAttr::get(vecTy, zps));
     } else {
-      SmallVector<int32_t> zeroPointsVec;
-      for (auto zeroPoint : quantPerAxisType.getZeroPoints())
-        zeroPointsVec.push_back(zeroPoint);
+      auto zps = llvm::map_to_vector(rawZps, [&](int64_t z) {
+        return APInt(zpTy.getIntOrFloatBitWidth(), static_cast<uint64_t>(z),
+                     true);
+      });
       zeroPoints = stablehlo::ConstantOp::create(
-          builder, loc,
-          DenseIntElementsAttr::get(
-              RankedTensorType::get(
-                  {static_cast<int64_t>(
-                      quantPerAxisType.getZeroPoints().size())},
-                  builder.getI32Type()),
-              zeroPointsVec));
+          builder, loc, DenseIntElementsAttr::get(vecTy, zps));
     }
     broadcastDims = DenseI64ArrayAttr::get(
         builder.getContext(),
@@ -140,15 +152,14 @@ void getQuantizationParams(OpBuilder& builder, Location loc,
 // Extracts storage min/max from input quant type info.
 void getQuantizationStorageInfo(OpBuilder& builder, Location loc,
                                 QuantType quantType, Value& storageMin,
-                                Value& storageMax) {
+                                Value& storageMax, Type floatType = {}) {
+  if (!floatType) floatType = builder.getF32Type();
   storageMin = stablehlo::ConstantOp::create(
       builder, loc,
-      builder.getF32FloatAttr(
-          static_cast<float>(quantType.getStorageTypeMin())));
+      builder.getFloatAttr(floatType, quantType.getStorageTypeMin()));
   storageMax = stablehlo::ConstantOp::create(
       builder, loc,
-      builder.getF32FloatAttr(
-          static_cast<float>(quantType.getStorageTypeMax())));
+      builder.getFloatAttr(floatType, quantType.getStorageTypeMax()));
 }
 
 // Extracts storage type of a UQ type, preserving its shape.
@@ -159,7 +170,11 @@ Type getQuantStorageType(Type type) {
 
   auto quantizedType = getQuantType(type);
   if (succeeded(quantizedType)) {
-    return quantizedType->getStorageType();
+    Type st = quantizedType->getStorageType();
+    return (!quantizedType->isSigned() && st.isSignlessInteger())
+               ? IntegerType::get(st.getContext(), st.getIntOrFloatBitWidth(),
+                                  IntegerType::Unsigned)
+               : st;
   }
   return type;
 }
@@ -269,7 +284,7 @@ Value applyMergedScalesAndZps(OpBuilder& builder, Location loc,
 //   merged_scale = input_scale / output_scale.
 Value requantize(OpState op, Value input, QuantType inputQuantType,
                  QuantType outputQuantType, TensorType outputTensorType,
-                 ConversionPatternRewriter& rewriter) {
+                 ConversionPatternRewriter& rewriter, bool doClamp = true) {
   // Skip requantization when input and result have the same type.
   if (inputQuantType == outputQuantType) {
     return stablehlo::ConvertOp::create(rewriter, op->getLoc(),
@@ -283,8 +298,8 @@ Value requantize(OpState op, Value input, QuantType inputQuantType,
   outputFloat = applyMergedScalesAndZps(rewriter, op->getLoc(), inputQuantType,
                                         outputQuantType, outputFloat);
 
-  // Clamp output if the output integer bit-width <32.
-  if (cast<IntegerType>(outputTensorType.getElementType()).getWidth() < 32) {
+  // Clamp output unless the output type spans the full signed i32 range.
+  if (doClamp && !isFullSignedI32(outputQuantType)) {
     Value quantizationMin, quantizationMax;
     getQuantizationStorageInfo(rewriter, op->getLoc(), outputQuantType,
                                quantizationMin, quantizationMax);
@@ -309,7 +324,7 @@ class ConvertUniformQuantizeOp
       stablehlo::UniformQuantizeOpAdaptor adaptor,
       ConversionPatternRewriter& rewriter) const override {
     auto inputElementType = getElementTypeOrSelf(op.getOperand().getType());
-    if (inputElementType.isF32()) {
+    if (isa<FloatType>(inputElementType)) {
       auto quantType = getQuantType(op.getResult().getType());
       if (succeeded(quantType)) {
         return matchAndRewriteQuantize(op, adaptor, rewriter, *quantType);
@@ -325,6 +340,11 @@ class ConvertUniformQuantizeOp
           op->emitError("Cannot requantize while changing quantization_axis");
           return failure();
         }
+        if (isPerAxisType(*inputQuantType) && isPerAxisType(*outputQuantType) &&
+            getPerAxisType(*inputQuantType).getScales().size() !=
+                getPerAxisType(*outputQuantType).getScales().size()) {
+          return op->emitError("Mismatched per-axis scale counts");
+        }
         return matchAndRewriteRequantize(op, adaptor, rewriter, *inputQuantType,
                                          *outputQuantType);
       }
@@ -339,19 +359,23 @@ class ConvertUniformQuantizeOp
       ConversionPatternRewriter& rewriter, QuantType quantType) const {
     Value scales, zeroPoints;
     DenseI64ArrayAttr broadcastDims;
-    getQuantizationParams(rewriter, op->getLoc(), quantType,
-                          rewriter.getF32Type(), scales, zeroPoints,
-                          /*outputZeroPointInFp=*/true, broadcastDims);
+    Type exprTy = quantType.getExpressedType();
+    Type floatTy =
+        exprTy.getIntOrFloatBitWidth() > 32 ? exprTy : rewriter.getF32Type();
+    getQuantizationParams(rewriter, op->getLoc(), quantType, floatTy, scales,
+                          zeroPoints, /*outputZeroPointInFp=*/true,
+                          broadcastDims);
 
-    Value quantizationMin, quantizationMax;
+    Value quantizationMin, quantizationMax, input = adaptor.getOperand();
     getQuantizationStorageInfo(rewriter, op->getLoc(), quantType,
-                               quantizationMin, quantizationMax);
-
-    auto resFloatTensorType =
-        op.getOperand().getType().clone(rewriter.getF32Type());
-    Value resFloat = chlo::BroadcastDivOp::create(
-        rewriter, op->getLoc(), resFloatTensorType, adaptor.getOperand(),
-        scales, broadcastDims);
+                               quantizationMin, quantizationMax, floatTy);
+    auto resFloatTensorType = op.getOperand().getType().clone(floatTy);
+    if (input.getType() != resFloatTensorType)
+      input = stablehlo::ConvertOp::create(rewriter, op->getLoc(),
+                                           resFloatTensorType, input);
+    Value resFloat =
+        chlo::BroadcastDivOp::create(rewriter, op->getLoc(), resFloatTensorType,
+                                     input, scales, broadcastDims);
     resFloat =
         chlo::BroadcastAddOp::create(rewriter, op->getLoc(), resFloatTensorType,
                                      resFloat, zeroPoints, broadcastDims);
@@ -407,8 +431,8 @@ class ConvertUniformDequantizeOp
 
     Value input = adaptor.getOperand();
     // TODO: b/260280919 - Consider avoiding conversion to int32.
-    auto resInt32TensorType =
-        cast<TensorType>(input.getType()).clone(rewriter.getI32Type());
+    auto resInt32TensorType = cast<TensorType>(input.getType())
+                                  .clone(getQuantAccType(rewriter, *quantType));
     Value resInt32 = stablehlo::ConvertOp::create(rewriter, op->getLoc(),
                                                   resInt32TensorType, input);
     resInt32 =
@@ -459,7 +483,7 @@ class ConvertUniformQuantizedAddOp
             "Per-axis quantized AddOp requires the same quantized element "
             "type for all operands and results");
       }
-      if (!getPerAxisType(*lhsQuantType).getStorageType().isInteger(32)) {
+      if (!isFullSignedI32(*lhsQuantType)) {
         // For server-side StableHLO Quantization, add is quantized only when
         // fused with conv/dot ops, whose output must be i32.
         return rewriter.notifyMatchFailure(
@@ -470,24 +494,24 @@ class ConvertUniformQuantizedAddOp
     }
 
     // TODO: b/260280919 - Consider avoiding conversion to int32.
-    auto resInt32TensorType =
-        op.getResult().getType().clone(rewriter.getI32Type());
+    Type accType = getQuantAccType(rewriter, *resQuantType);
+    auto resInt32TensorType = op.getResult().getType().clone(accType);
 
     // When lhs, rhs and result have different scale and zps, requantize them to
     // be the same as the result.
     // TODO: b/260280919 - Consider avoiding conversion to int32.
     Value lhs = adaptor.getLhs();
     Value lhsInt32Tensor = requantize(op, lhs, *lhsQuantType, *resQuantType,
-                                      resInt32TensorType, rewriter);
+                                      resInt32TensorType, rewriter, false);
 
     Value rhs = adaptor.getRhs();
     Value rhsInt32Tensor = requantize(op, rhs, *rhsQuantType, *resQuantType,
-                                      resInt32TensorType, rewriter);
+                                      resInt32TensorType, rewriter, false);
 
     Value zeroPoint = stablehlo::ConstantOp::create(
         rewriter, op->getLoc(),
-        rewriter.getI32IntegerAttr(static_cast<int32_t>(
-            getPerTensorType(*resQuantType).getZeroPoint())));
+        rewriter.getIntegerAttr(
+            accType, getPerTensorType(*resQuantType).getZeroPoint()));
 
     // Now the lhs and rhs have been coverted to the same scale and zps.
     // Given:
@@ -505,28 +529,27 @@ class ConvertUniformQuantizedAddOp
         chlo::BroadcastSubOp::create(rewriter, op->getLoc(), resInt32TensorType,
                                      addResult, zeroPoint, nullptr);
 
-    if (getQuantStorageType(*resQuantType).isInteger(32)) {
+    if (isFullSignedI32(*resQuantType)) {
       // For i32, clamping is not needed.
       rewriter.replaceOp(op, resInt32);
     } else {
       // Clamp results by [quantizationMin, quantizationMax] when storage type
-      // is not i32.
+      // is not full-range signed i32.
       Value resultQuantizationMin = stablehlo::ConstantOp::create(
           rewriter, op->getLoc(),
-          rewriter.getI32IntegerAttr(static_cast<int32_t>(
-              getPerTensorType(*resQuantType).getStorageTypeMin())));
+          rewriter.getIntegerAttr(accType, resQuantType->getStorageTypeMin()));
       Value resultQuantizationMax = stablehlo::ConstantOp::create(
           rewriter, op->getLoc(),
-          rewriter.getI32IntegerAttr(static_cast<int32_t>(
-              getPerTensorType(*resQuantType).getStorageTypeMax())));
+          rewriter.getIntegerAttr(accType, resQuantType->getStorageTypeMax()));
       resInt32 = stablehlo::ClampOp::create(
           rewriter, op->getLoc(), resInt32TensorType, resultQuantizationMin,
           resInt32, resultQuantizationMax);
       // Convert results back to result storage type.
-      auto resFinalTensorType =
-          resInt32TensorType.clone(getQuantStorageType(*resQuantType));
-      rewriter.replaceOpWithNewOp<stablehlo::ConvertOp>(op, resFinalTensorType,
-                                                        resInt32);
+      Type st = getQuantStorageType(*resQuantType);
+      if (st != accType)
+        resInt32 = stablehlo::ConvertOp::create(
+            rewriter, op->getLoc(), resInt32TensorType.clone(st), resInt32);
+      rewriter.replaceOp(op, resInt32);
     }
 
     return success();
@@ -613,22 +636,30 @@ LogicalResult matchAndRewriteDotLikeHybridOp(
     return failure();
   }
   auto resFloat32TensorType = cast<TensorType>(op.getResult().getType());
+  Type exprTy = rhsElementQuantType->getExpressedType();
+  bool hasZp = !isZeroPointZero(*rhsElementQuantType);
+  bool intZp = !exprTy.isF32() && hasZp;
   auto rhsFloat32TensorType =
-      cast<TensorType>(op.getRhs().getType()).clone(rewriter.getF32Type());
+      cast<TensorType>(op.getRhs().getType()).clone(exprTy);
 
   // Get scales and zero points for rhs.
   Value rhsScale, rhsZeroPoint;
   DenseI64ArrayAttr broadcastDims;
-  getQuantizationParams(rewriter, op->getLoc(), *rhsElementQuantType,
-                        rewriter.getF32Type(), rhsScale, rhsZeroPoint,
-                        /*outputZeroPointInFp=*/true, broadcastDims);
+  getQuantizationParams(rewriter, op->getLoc(), *rhsElementQuantType, exprTy,
+                        rhsScale, rhsZeroPoint, !intZp, broadcastDims);
 
-  // Dequantize rhs_float32_tensor.
+  if (intZp) {
+    auto intTy = rhsFloat32TensorType.clone(
+        getQuantAccType(rewriter, *rhsElementQuantType));
+    rhs = chlo::BroadcastSubOp::create(
+        rewriter, op->getLoc(), intTy,
+        stablehlo::ConvertOp::create(rewriter, op->getLoc(), intTy, rhs),
+        rhsZeroPoint, broadcastDims);
+  }
   Value rhsFloat32Tensor = stablehlo::ConvertOp::create(
       rewriter, op->getLoc(), rhsFloat32TensorType, rhs);
 
-  // Subtract zero points only when it is not zero.
-  if (!isZeroPointZero(*rhsElementQuantType)) {
+  if (hasZp && !intZp) {
     rhsFloat32Tensor = chlo::BroadcastSubOp::create(
         rewriter, op->getLoc(), rhsFloat32TensorType, rhsFloat32Tensor,
         rhsZeroPoint, broadcastDims);
@@ -782,7 +813,8 @@ Value broadcastZpContribution(OpBuilder& builder, Location loc,
 
 Value calculateZeroPointOffset(OpBuilder& builder, Location loc, Value lhs,
                                Value rhs, Value output, int64_t lhsZp,
-                               int64_t rhsZp, TensorType outputTensorType,
+                               int64_t rhsZp, int32_t staticZpOffset,
+                               TensorType outputTensorType,
                                const DotLikeDimensionNumbers& dims) {
   ShapedType lhsShape = cast<ShapedType>(lhs.getType());
   ShapedType rhsShape = cast<ShapedType>(rhs.getType());
@@ -831,7 +863,6 @@ Value calculateZeroPointOffset(OpBuilder& builder, Location loc, Value lhs,
   if (lhsZp != 0 && rhsZp != 0) {
     // Contributions from LHS_ZP * RHS_ZP.
     // This is multiplied by the product of all contracting dimensions.
-    int32_t contractingDimTotalInt = 1;
     bool hasDynamicContractingDim = false;
     Value dynamicContractingDimTotal = stablehlo::ConstantOp::create(
         builder, loc, builder.getI32IntegerAttr(static_cast<int32_t>(1)));
@@ -844,15 +875,10 @@ Value calculateZeroPointOffset(OpBuilder& builder, Location loc, Value lhs,
             builder, loc, rhs, builder.getI64IntegerAttr(rhsIdx));
         dynamicContractingDimTotal = stablehlo::MulOp::create(
             builder, loc, dynamicContractingDimTotal, dim);
-      } else {
-        contractingDimTotalInt *= rhsShape.getDimSize(rhsIdx);
       }
     }
     Value zpOffsetValue = stablehlo::ConstantOp::create(
-        builder, loc,
-        builder.getI32IntegerAttr(static_cast<int32_t>(lhsZp) *
-                                  static_cast<int32_t>(rhsZp) *
-                                  contractingDimTotalInt));
+        builder, loc, builder.getI32IntegerAttr(staticZpOffset));
     // Multiply the static dims contribution by the dynamic one if needed.
     if (hasDynamicContractingDim) {
       zpOffsetValue = stablehlo::MulOp::create(builder, loc, zpOffsetValue,
@@ -892,10 +918,9 @@ Value createDotLikeKernel<stablehlo::ConvolutionOp>(
 
     Value zp = stablehlo::ConstantOp::create(
         builder, loc,
-        DenseIntElementsAttr::get(
-            RankedTensorType::get({}, builder.getI8Type()),
-            {static_cast<int8_t>(
-                getPerTensorType(op.getLhs().getType()).getZeroPoint())}));
+        builder.getIntegerAttr(
+            getElementTypeOrSelf(lhs.getType()),
+            getPerTensorType(op.getLhs().getType()).getZeroPoint()));
     // Convert Padding attributes from stablehlo::Convolution to stablehlo::Pad.
     // Note that Padding is applied for spatial dimensions [1...rank-1) only for
     // stablehlo::Convolution. But stablehlo::Pad require those for all
@@ -949,9 +974,6 @@ LogicalResult matchAndRewriteDotLikeOp(DotLikeOp op, DotLikeOpAdaptor adaptor,
   //   combined_scale = scale_l * scale_r / scale_res
   //   combined_zp = res_zp - zp_offset * combined_scale
   //   zp_offset = zp_l*rhs + zp_r*lhs - zp_l*zp_r
-  Value resI32 = createDotLikeKernel(rewriter, op->getLoc(), op,
-                                     resInt32TensorType, lhs, rhs, attrs, dims);
-
   auto lhsElementQuantType = getPerTensorType(op.getLhs().getType());
   auto rhsElementQuantType = dyn_cast<quant::UniformQuantizedType>(
       getElementTypeOrSelf(op.getRhs().getType()));
@@ -964,13 +986,59 @@ LogicalResult matchAndRewriteDotLikeOp(DotLikeOp op, DotLikeOpAdaptor adaptor,
       dyn_cast<quant::UniformQuantizedPerAxisType>(
           getElementTypeOrSelf(op.getResult()));
 
-  // Here we assume LHS must be per-tensor quantized.
-  // If RHS is per-axis quantized, it must has 0 zp.
-  Value zpOffset = calculateZeroPointOffset(
-      rewriter, op->getLoc(), lhs, rhs, resI32,
-      lhsElementQuantType.getZeroPoint(),
-      (rhsElementQuantType ? rhsElementQuantType.getZeroPoint() : 0),
-      resInt32TensorType, dims);
+  auto rhsShape = cast<ShapedType>(rhs.getType());
+  if (rhsElementQuantPerAxisType) {
+    auto rhsPA = rhsElementQuantPerAxisType, resPA = resElementQuantPerAxisType;
+    int64_t q = rhsPA.getQuantizedDimension(), expRhs = q, expRes = -1;
+    if (auto conv = dyn_cast<stablehlo::ConvolutionOp>(op.getOperation())) {
+      expRhs = conv.getDimensionNumbers().getKernelOutputFeatureDimension();
+      expRes = conv.getDimensionNumbers().getOutputFeatureDimension();
+    } else if (q >= 0 && q < rhsShape.getRank() &&
+               !llvm::is_contained(dims.rhsContractingDims, q)) {
+      const auto* b = llvm::find(dims.rhsBatchingDims, q);
+      expRes = b != dims.rhsBatchingDims.end()
+                   ? b - dims.rhsBatchingDims.begin()
+                   : cast<ShapedType>(lhs.getType()).getRank() -
+                         static_cast<int64_t>(dims.lhsContractingDims.size());
+      for (int64_t d = 0; b == dims.rhsBatchingDims.end() && d < q; ++d)
+        expRes += !llvm::is_contained(dims.rhsBatchingDims, d) &&
+                  !llvm::is_contained(dims.rhsContractingDims, d);
+    }
+    ArrayRef<double> rS = rhsPA.getScales(), oS = resPA.getScales();
+    if (!isZeroPointZero(rhsPA) || !isZeroPointZero(resPA) || q != expRhs ||
+        resPA.getQuantizedDimension() != expRes || oS.empty() ||
+        oS.size() != rS.size() || !(rS[0] > 0) || !(oS[0] > 0) ||
+        !std::isfinite(rS[0]) || !(oS[0] / rS[0] > 0) ||
+        !std::isfinite(oS[0] / rS[0]))
+      return rewriter.notifyMatchFailure(op, "Unsupported per-axis quant");
+    for (size_t i = 1; i < oS.size(); ++i)
+      if (!(rS[i] > 0) || !std::isfinite(rS[i]) ||
+          !std::isfinite(oS[i] / rS[i]) ||
+          !(std::abs((oS[i] / rS[i]) / (oS[0] / rS[0]) - 1.0) <= 0.001))
+        return rewriter.notifyMatchFailure(op, "Non-proportional scales");
+  }
+  int64_t lhsZp = lhsElementQuantType.getZeroPoint(), prod = 1, tot = 0;
+  int64_t rhsZp = rhsElementQuantType ? rhsElementQuantType.getZeroPoint() : 0;
+  int64_t resZp = resElementQuantType ? resElementQuantType.getZeroPoint() : 0;
+  bool ovf = !llvm::isInt<32>(lhsZp) || !llvm::isInt<32>(rhsZp) ||
+             !llvm::isInt<32>(resZp);
+  if (!ovf && lhsZp != 0 && rhsZp != 0) {
+    for (int64_t idx : llvm::concat<const int64_t>(dims.rhsSpatialDims,
+                                                   dims.rhsContractingDims)) {
+      if (rhsShape.isDynamicDim(idx)) continue;
+      if (rhsShape.getDimSize(idx) == 0) {
+        prod = 0;
+        ovf = false;
+        break;
+      }
+      ovf |= llvm::MulOverflow(prod, rhsShape.getDimSize(idx), prod);
+    }
+    ovf |= prod != 0 &&
+           (llvm::MulOverflow(lhsZp, rhsZp, tot) ||
+            llvm::MulOverflow(tot, prod, tot) || !llvm::isInt<32>(tot));
+  }
+  if (ovf || (resElementQuantType && !(resElementQuantType.getScale() > 0)))
+    return rewriter.notifyMatchFailure(op, "Invalid quant scale/zero-point");
 
   // For per-axis quantization, we assume that result scales are proportional
   // to rhs scales for each channel axis.
@@ -981,6 +1049,16 @@ LogicalResult matchAndRewriteDotLikeOp(DotLikeOp op, DotLikeOpAdaptor adaptor,
                                : lhsElementQuantType.getScale() *
                                      rhsElementQuantPerAxisType.getScales()[0] /
                                      resElementQuantPerAxisType.getScales()[0];
+  if (!std::isfinite(combinedScaleFp) ||
+      combinedScaleFp > std::numeric_limits<float>::max() ||
+      !(static_cast<float>(combinedScaleFp) > 0))
+    return rewriter.notifyMatchFailure(op, "Out-of-range combined scale");
+
+  Value resI32 = createDotLikeKernel(rewriter, op->getLoc(), op,
+                                     resInt32TensorType, lhs, rhs, attrs, dims);
+  Value zpOffset = calculateZeroPointOffset(
+      rewriter, op->getLoc(), lhs, rhs, resI32, lhsZp, rhsZp,
+      static_cast<int32_t>(tot), resInt32TensorType, dims);
 
   // Multiply dot result and zp_offset by combined_scale only if it is not 1.0.
   if (std::abs(combinedScaleFp - 1.0) > 0.001) {
@@ -1052,8 +1130,13 @@ FailureOr<bool> isDotLikeOpHybrid(DotLikeOp op,
 
   if (isLhsQuant && ((isRhsQuant && isResQuant) ||
                      (isRhsQuantPerAxis && isResQuantPerAxis))) {
-    // For quantized ops, RHS and result must be both per-axis quantized or
-    // both per-tensor quantized.
+    if (getQuantStorageType(getElementTypeOrSelf(op.getLhs().getType())) !=
+        getQuantStorageType(getElementTypeOrSelf(op.getRhs().getType())))
+      return rewriter.notifyMatchFailure(op, "Mismatched lhs/rhs storage");
+    for (Type t : {op.getLhs().getType(), op.getRhs().getType(), op.getType()})
+      if (getQuantAccType(rewriter, *getQuantType(t)).isInteger(64))
+        return rewriter.notifyMatchFailure(op,
+                                           "Unsigned i32 dot/conv unsupported");
     return false;
   }
   if (!isLhsQuant && !isLhsQuantPerAxis && (isRhsQuant || isRhsQuantPerAxis) &&
@@ -1080,9 +1163,10 @@ class ConvertUniformQuantizedDotOp
       return matchAndRewriteDotLikeHybridOp(op, adaptor, rewriter);
     }  // DotOp is a special case of DotGeneralOp, where LHS and RHS are both
     // rank-2 tensors and have contracting dims of 1 and 0 respectively.
+    int64_t lhsC = op.getLhs().getType().getRank() - 1;
     auto dims = stablehlo::DotDimensionNumbersAttr::get(
         rewriter.getContext(), /*lhsBatchingDimensions=*/{},
-        /*rhsBatchingDimensions=*/{}, /*lhsContractingDimensions=*/{1},
+        /*rhsBatchingDimensions=*/{}, /*lhsContractingDimensions=*/{lhsC},
         /*rhsContractingDimensions=*/{0});
     SmallVector<NamedAttribute> attrs(op->getAttrs());
     attrs.push_back(
@@ -1092,7 +1176,7 @@ class ConvertUniformQuantizedDotOp
         op, adaptor, attrs,
         DotLikeDimensionNumbers{/*lhs_batching_dims=*/{},
                                 /*lhs_spatial_dims=*/{},
-                                /*lhs_contracting_dims=*/{1},
+                                /*lhs_contracting_dims=*/{lhsC},
                                 /*rhs_batching_dims=*/{},
                                 /*rhs_spatial_dims=*/{},
                                 /*rhs_contracting_dims=*/{0}},
@@ -1203,8 +1287,8 @@ bool isConvNCDHW(const stablehlo::ConvDimensionNumbersAttr& dims) {
          dims.getInputSpatialDimensions()[0] == 2 &&
          dims.getInputSpatialDimensions()[1] == 3 &&
          dims.getInputSpatialDimensions()[2] == 4 &&
-         dims.getKernelInputFeatureDimension() == 0 &&
-         dims.getKernelOutputFeatureDimension() == 1 &&
+         dims.getKernelInputFeatureDimension() == 1 &&
+         dims.getKernelOutputFeatureDimension() == 0 &&
          dims.getKernelSpatialDimensions().size() == 3 &&
          dims.getKernelSpatialDimensions()[0] == 2 &&
          dims.getKernelSpatialDimensions()[1] == 3 &&
@@ -1227,44 +1311,9 @@ FailureOr<DotLikeDimensionNumbers> verifyAndConstructDims(
     return failure();
   }
   QuantType rhsElementQuantType = *failedOr;
-  bool isRhsQuantPerTensor = isPerTensorType(rhsElementQuantType);
-
-  if (isRhsQuantPerTensor
-          ? getPerTensorType(rhsElementQuantType).getZeroPoint() != 0
-          : llvm::any_of(
-                llvm::concat<const int64_t>(
-                    getPerAxisType(rhsElementQuantType).getZeroPoints(),
-                    getPerAxisType(op.getType()).getZeroPoints()),
-                [](int64_t zp) { return zp != 0; })) {
-    return rewriter.notifyMatchFailure(op,
-                                       "RHS/result UQ type must have zero zp.");
-  }
-  // For per-axis quantization, RHS quantized axis must be out channel axis.
-  if (!isRhsQuantPerTensor &&
-      (getPerAxisType(rhsElementQuantType).getQuantizedDimension() !=
-       cast<TensorType>(op.getRhs().getType()).getRank() - 1)) {
-    return rewriter.notifyMatchFailure(
-        op, "Conv quantized axis must be out channel axis");
-  }
-  // For per-axis quantization, ratio between RHS and Result scales must be
-  // the same for each channel.
-  if (!isRhsQuantPerTensor) {
-    auto resElementQuantPerAxisType = getPerAxisType(op.getType());
-    SmallVector<double> scaleRatios(
-        resElementQuantPerAxisType.getScales().size());
-    for (size_t i = 0; i < scaleRatios.size(); ++i) {
-      scaleRatios[i] = resElementQuantPerAxisType.getScales()[i] /
-                       getPerAxisType(rhsElementQuantType).getScales()[i];
-      auto diff = (scaleRatios[i] - scaleRatios[0]) / scaleRatios[0];
-      // Check all ratios within a threshold.
-      if (std::abs(diff) > 0.001) {
-        return rewriter.notifyMatchFailure(
-            op,
-            "Per-axis quantizated Conv must have same RHS/Result scale "
-            "ratio for each channel");
-      }
-    }
-  }
+  if (isPerTensorType(rhsElementQuantType) &&
+      getPerTensorType(rhsElementQuantType).getZeroPoint() != 0)
+    return rewriter.notifyMatchFailure(op, "RHS UQ type must have zero zp.");
   // lhs_dilation must not exist.
   if (op.getLhsDilation().has_value() &&
       llvm::any_of(*op.getLhsDilation(),
@@ -1366,16 +1415,39 @@ class ConvertGenericOp : public ConversionPattern {
           op, "Unsupported op for performing type change");
     }
 
-    if (isa<stablehlo::MinOp, stablehlo::MaxOp>(op)) {
-      // Min/max only support per-tensor quantization.
-      auto lhsType = getPerTensorType(op->getOperandTypes()[0]);
-      auto rhsType = getPerTensorType(op->getOperandTypes()[1]);
-      auto resultType = getPerTensorType(op->getResultTypes()[0]);
-      if (lhsType != rhsType || lhsType != resultType) {
-        return rewriter.notifyMatchFailure(
-            op, op->getName().getStringRef() +
-                    " with different quantization parameters for operands and"
-                    " results is not supported.");
+    auto sameQ = [](TypeRange ts, Type ref) {
+      return llvm::all_of(ts, [r = getElementTypeOrSelf(ref)](Type t) {
+        return getElementTypeOrSelf(t) == r;
+      });
+    };
+    if ((isa<stablehlo::MinOp, stablehlo::MaxOp, stablehlo::PadOp>(op) &&
+         !sameQ(op->getOperandTypes(), op->getResult(0).getType())) ||
+        (isa<stablehlo::DynamicBroadcastInDimOp>(op) &&
+         !isPerAxisType(op->getResult(0).getType()) &&
+         !sameQ(op->getOperand(0).getType(), op->getResult(0).getType())) ||
+        (isa<stablehlo::SelectOp>(op) &&
+         !sameQ(TypeRange(op->getOperandTypes()).drop_front(),
+                op->getResult(0).getType())))
+      return rewriter.notifyMatchFailure(op, "Mismatched quant parameters");
+    if (auto rw = dyn_cast<stablehlo::ReduceWindowOp>(op)) {
+      Block& b = rw.getBody().front();
+      for (size_t i = 0, n = rw.getInputs().size(); i < n; ++i)
+        if (!sameQ(ArrayRef<Type>{rw.getInputs()[i].getType(),
+                                  rw.getInitValues()[i].getType(),
+                                  b.getArgument(i).getType(),
+                                  b.getArgument(n + i).getType(),
+                                  b.getTerminator()->getOperand(i).getType()},
+                   rw.getResult(i).getType()))
+          return rewriter.notifyMatchFailure(op, "Mismatched quant parameters");
+    }
+    if (auto c = dyn_cast<stablehlo::ConstantOp>(op)) {
+      Type newTy = getQuantStorageType(c.getType());
+      if (c.getValue().getType() != newTy) {
+        rewriter.replaceOpWithNewOp<stablehlo::BitcastConvertOp>(
+            op, newTy,
+            stablehlo::ConstantOp::create(rewriter, op->getLoc(),
+                                          c.getValue()));
+        return success();
       }
     }
 
