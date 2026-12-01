@@ -31,3 +31,13 @@ func.func @dynamic_slice_unsigned_start_indices() {
   check.expect_eq_const %3, dense<[0, 1, 2]> : tensor<3xi32>
   func.return
 }
+
+// -----
+
+func.func @dynamic_slice_unsigned_start_index_in_bounds() {
+  %operand = stablehlo.iota dim = 0 : tensor<256xi32>
+  %start = stablehlo.constant dense<200> : tensor<ui8>
+  %result = stablehlo.dynamic_slice %operand, %start, sizes = [3] : (tensor<256xi32>, tensor<ui8>) -> tensor<3xi32>
+  check.expect_eq_const %result, dense<[200, 201, 202]> : tensor<3xi32>
+  func.return
+}
