@@ -19,6 +19,7 @@ limitations under the License.
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <utility>
@@ -32,6 +33,7 @@ limitations under the License.
 #include "llvm/Support/Errc.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/MathExtras.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/Block.h"
 #include "mlir/IR/Builders.h"
@@ -73,17 +75,25 @@ namespace mlir {
 namespace stablehlo {
 namespace {
 
+int64_t evalIndexElement(const Element& element) {
+  APInt value = element.getIntegerValue();
+  // Larger unsigned indices exceed any valid int64_t tensor index.
+  if (isSupportedUnsignedIntegerType(element.getType()))
+    return value.getLimitedValue(std::numeric_limits<int64_t>::max());
+  return value.getSExtValue();
+}
+
 Index evalIndex(ArrayRef<Tensor> scalars) {
   Index result(scalars.size());
   for (size_t i = 0; i < scalars.size(); ++i)
-    result[i] = scalars[i].get({}).getIntegerValue().getSExtValue();
+    result[i] = evalIndexElement(scalars[i].get({}));
   return result;
 }
 
 Index evalIndex(Tensor tensor) {
   Index result;
   for (auto it = tensor.index_begin(); it != tensor.index_end(); ++it)
-    result.push_back(tensor.get(*it).getIntegerValue().getSExtValue());
+    result.push_back(evalIndexElement(tensor.get(*it)));
   return result;
 }
 
@@ -2644,8 +2654,20 @@ SmallVector<Tensor> scatterOp(
       fullWindowIndex[i] = updateWindowIndex[wi++];
     }
 
-    auto resultIndex = fullStartIndex + fullBatchingIndex + fullWindowIndex;
-    if (!resultIndex.inBounds(results[0].getShape())) continue;
+    // An overflowing sum is out of bounds. In particular, an unsigned start
+    // index may already have been saturated to INT64_MAX.
+    Index resultIndex(fullStartIndex.size());
+    bool outOfBounds = false;
+    for (size_t i = 0; i < resultIndex.size(); ++i) {
+      if (llvm::AddOverflow(fullStartIndex[i], fullBatchingIndex[i],
+                            resultIndex[i]) ||
+          llvm::AddOverflow(resultIndex[i], fullWindowIndex[i],
+                            resultIndex[i])) {
+        outOfBounds = true;
+        break;
+      }
+    }
+    if (outOfBounds || !resultIndex.inBounds(results[0].getShape())) continue;
 
     SmallVector<InterpreterValue> updateComputationArgs;
     for (const auto& result : results)
