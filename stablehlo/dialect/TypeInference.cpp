@@ -41,6 +41,7 @@ limitations under the License.
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/Sequence.h"
+#include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/SmallVectorExtras.h"
@@ -90,7 +91,8 @@ bool isFp8Type(mlir::Type type) {
   return llvm::isa<mlir::Float8E3M4Type, mlir::Float8E4M3Type,
                    mlir::Float8E4M3FNType, mlir::Float8E5M2Type,
                    mlir::Float8E4M3FNUZType, mlir::Float8E4M3B11FNUZType,
-                   mlir::Float8E5M2FNUZType, mlir::Float8E8M0FNUType>(type);
+                   mlir::Float8E5M2FNUZType, mlir::Float8E5M3FNUType,
+                   mlir::Float8E8M0FNUType>(type);
 }
 
 template <typename T>
@@ -2027,8 +2029,41 @@ LogicalResult inferClampOp(
         llvm::make_range(operandShape.begin(), operandShape.end()), "]");
 
   // clamp_c4
-  inferredReturnShapes.emplace_back<ShapedType>(operandType);
-  return success();
+  SmallVector<RankedTensorType, 3> rankedTypes = {operandType};
+  if (minType.getRank() != 0) rankedTypes.push_back(minType);
+  if (maxType.getRank() != 0) rankedTypes.push_back(maxType);
+
+  SmallVector<ArrayRef<int64_t>, 3> inputBounds;
+  for (RankedTensorType type : rankedTypes)
+    inputBounds.push_back(encodingToBounds(type.getEncoding()));
+
+  for (int64_t dim = 0; dim < operandType.getRank(); ++dim) {
+    std::optional<int64_t> staticSize;
+    std::optional<int64_t> boundSize;
+    for (auto [type, bounds] : llvm::zip_equal(rankedTypes, inputBounds)) {
+      int64_t dimSize = type.getDimSize(dim);
+      if (!isDynamicDimSize(dimSize)) {
+        if (!staticSize) staticSize = dimSize;
+        continue;
+      }
+      if (!bounds.empty() && !isDynamicDimSize(bounds[dim])) {
+        if (boundSize && *boundSize != bounds[dim])
+          return emitOptionalError(location, "mismatched dimension bounds ",
+                                   *boundSize, " and ", bounds[dim],
+                                   " in dimension ", dim);
+        boundSize = bounds[dim];
+      }
+    }
+    if (staticSize && boundSize)
+      return emitOptionalError(location, "cannot mix static dimension size ",
+                               *staticSize,
+                               " and bounded dynamic dimension with bound ",
+                               *boundSize, " in dimension ", dim);
+  }
+
+  SmallVector<Type, 3> inputTypes(rankedTypes.begin(), rankedTypes.end());
+  return inferMostSpecificTypeComponents(location, inputTypes,
+                                         inferredReturnShapes);
 }
 
 LogicalResult inferCompareOp(
@@ -2387,7 +2422,9 @@ LogicalResult checkDotGeneralConstraints(
     ArrayRef<int64_t> rhsBatchingDimensions,
     ArrayRef<int64_t> lhsContractingDimensions,
     ArrayRef<int64_t> rhsContractingDimensions,
-    std::optional<ArrayAttr> precisionConfig) {
+    std::optional<ArrayAttr> precisionConfig,
+    std::optional<DotSparsityDim> lhsSparsity,
+    std::optional<DotSparsityDim> rhsSparsity) {
   // dot_general_c11
   if (failed(verifyPrecisionConfig(location, precisionConfig)))
     return failure();
@@ -2458,10 +2495,21 @@ LogicalResult checkDotGeneralConstraints(
                                "match for lhs/rhs");
   }
 
+  auto getLogicalDimSize = [](int64_t size, int64_t dim,
+                              std::optional<DotSparsityDim> sp) -> int64_t {
+    if (!ShapedType::isDynamic(size) && sp && sp->dimension == dim &&
+        sp->numNonZero > 0) {
+      return size * sp->blockSize / sp->numNonZero;
+    }
+    return size;
+  };
+
   for (auto [lhs, rhs] :
        llvm::zip(lhsContractingDimensions, rhsContractingDimensions)) {
+    int64_t lhsDimSize = getLogicalDimSize(lhsShape[lhs], lhs, lhsSparsity);
+    int64_t rhsDimSize = getLogicalDimSize(rhsShape[rhs], rhs, rhsSparsity);
     // dot_general_c10
-    if (!verifyCompatibleDims(lhsShape[lhs], rhsShape[rhs]))
+    if (!verifyCompatibleDims(lhsDimSize, rhsDimSize))
       return emitOptionalError(location,
                                "contracting dimension sizes must "
                                "match for lhs/rhs");
@@ -2476,11 +2524,14 @@ LogicalResult inferDotGeneralOp(
     ArrayRef<int64_t> lhsContractingDimensions,
     ArrayRef<int64_t> rhsContractingDimensions,
     std::optional<ArrayAttr> precisionConfig,
-    SmallVectorImpl<ShapedTypeComponents>& inferredReturnShapes) {
+    SmallVectorImpl<ShapedTypeComponents>& inferredReturnShapes,
+    std::optional<DotSparsityDim> lhsSparsity,
+    std::optional<DotSparsityDim> rhsSparsity) {
   if (failed(checkDotGeneralConstraints(
           location, lhsType, rhsType, lhsBatchingDimensions,
           rhsBatchingDimensions, lhsContractingDimensions,
-          rhsContractingDimensions, precisionConfig))) {
+          rhsContractingDimensions, precisionConfig, lhsSparsity,
+          rhsSparsity))) {
     return failure();
   }
 
@@ -2856,9 +2907,10 @@ LogicalResult inferFftOp(
   Type operandElementType = operandType.getElementType();
   // Check the input element type and infer return element type
   if (isFftTypeRfft) {
-    if (!operandElementType.isF32() && !operandElementType.isF64())
+    if (!isComplexElementType(operandElementType))
       return emitOptionalError(
-          location, "RFFT requires f32 or f64 input type, but is given ",
+          location,
+          "RFFT requires f16, bf16, f32 or f64 input type, but is given ",
           operandElementType, ".");
   } else {
     if (!isa<ComplexType>(operandElementType))
@@ -4270,12 +4322,15 @@ LogicalResult verifyDotGeneralOp(std::optional<Location> location, Value lhs,
                                  ArrayRef<int64_t> rhsContractingDimensions,
                                  std::optional<ArrayAttr> precisionConfig,
                                  bool isDefaultPrecisionConfig,
-                                 bool hasAlgorithmSpecified, Value result) {
+                                 bool hasAlgorithmSpecified, Value result,
+                                 std::optional<DotSparsityDim> lhsSparsity,
+                                 std::optional<DotSparsityDim> rhsSparsity) {
   SmallVector<ShapedTypeComponents> inferredReturnShapes;
-  if (failed(inferDotGeneralOp(
-          location, lhs.getType(), rhs.getType(), lhsBatchingDimensions,
-          rhsBatchingDimensions, lhsContractingDimensions,
-          rhsContractingDimensions, precisionConfig, inferredReturnShapes)))
+  if (failed(inferDotGeneralOp(location, lhs.getType(), rhs.getType(),
+                               lhsBatchingDimensions, rhsBatchingDimensions,
+                               lhsContractingDimensions,
+                               rhsContractingDimensions, precisionConfig,
+                               inferredReturnShapes, lhsSparsity, rhsSparsity)))
     return failure();
 
   auto inferredShape = inferredReturnShapes[0];
@@ -4297,6 +4352,228 @@ LogicalResult verifyDotGeneralOp(std::optional<Location> location, Value lhs,
   if (anyQuantized<quant::QuantizedType>({lhsType, rhsType, resultType})) {
     return verifyDotGeneralOpQuantizationConstraints(
         location, lhsType, rhsType, resultType, rhsContractingDimensions);
+  }
+  return success();
+}
+
+namespace {
+
+LogicalResult verifyDotGeneralBlockScaling(
+    std::optional<Location> location, Value lhs, Value rhs,
+    ValueRange extOperands, std::optional<DotBlockScaling> lhsScaling,
+    std::optional<DotBlockScaling> rhsScaling, llvm::SmallBitVector& seen) {
+  // dot_general_c25
+  auto claimIdx = [&](int64_t rawIdx, StringRef side) -> LogicalResult {
+    int64_t idx = rawIdx - 2;
+    if (idx < 0 || idx >= static_cast<int64_t>(extOperands.size()) ||
+        seen.test(idx)) {
+      return emitOptionalError(
+          location, "block_scaling_config for ", side,
+          " must have distinct scale_idx/zero_idx referring to one of the ",
+          extOperands.size(), " extra operands");
+    }
+    seen.set(idx);
+    return success();
+  };
+  for (auto [side, operand, scaling] :
+       {std::tuple{StringRef("lhs"), lhs, lhsScaling},
+        std::tuple{StringRef("rhs"), rhs, rhsScaling}}) {
+    if (!scaling) continue;
+    if (failed(claimIdx(scaling->scaleIdx, side)) ||
+        (scaling->zeroIdx && failed(claimIdx(*scaling->zeroIdx, side)))) {
+      return failure();
+    }
+    auto operandType = cast<ShapedType>(operand.getType());
+    auto scaleType =
+        cast<ShapedType>(extOperands[scaling->scaleIdx - 2].getType());
+    if (!scaleType.hasRank() || !operandType.hasRank()) continue;
+    // dot_general_c28
+    if (scaleType.getRank() != operandType.getRank()) {
+      return emitOptionalError(
+          location, "scale_factor rank (", scaleType.getRank(), ") for ", side,
+          " must match operand rank (", operandType.getRank(), ")");
+    }
+    // dot_general_c30
+    if (scaling->zeroIdx) {
+      auto zeroType =
+          cast<ShapedType>(extOperands[*scaling->zeroIdx - 2].getType());
+      if (zeroType.hasRank() && zeroType.getShape() != scaleType.getShape()) {
+        return emitOptionalError(location, "zero_point shape for ", side,
+                                 " must match scale_factor shape");
+      }
+    }
+    ArrayRef<int64_t> strides = scaling->strides;
+    ArrayRef<int64_t> steps = scaling->steps;
+    ArrayRef<int64_t> blockSizes = scaling->blockSizes;
+    // dot_general_c31, dot_general_c40
+    for (auto [name, vals] :
+         {std::pair{StringRef("strides"), strides},
+          std::pair{StringRef("steps"), steps},
+          std::pair{StringRef("block_sizes"), blockSizes}}) {
+      if (!vals.empty() &&
+          static_cast<int64_t>(vals.size()) != operandType.getRank()) {
+        return emitOptionalError(location, "block_scaling_config ", name,
+                                 " for ", side, " must match operand rank (",
+                                 operandType.getRank(), ")");
+      }
+    }
+    if (strides.empty() != steps.empty()) {
+      return emitOptionalError(location, "block_scaling_config strides and ",
+                               "steps for ", side, " must be given together");
+    }
+    // dot_general_c40
+    if (llvm::any_of(blockSizes, [](int64_t size) { return size < 1; })) {
+      return emitOptionalError(location, "block_scaling_config block_sizes ",
+                               "for ", side, " must be positive");
+    }
+    for (int64_t dim = 0; dim < operandType.getRank(); ++dim) {
+      int64_t operandSize = operandType.getDimSize(dim);
+      int64_t scaleSize = scaleType.getDimSize(dim);
+      if (ShapedType::isDynamic(operandSize) ||
+          ShapedType::isDynamic(scaleSize)) {
+        continue;
+      }
+      // Explicit block sizes allow padded scales, so they skip c29.
+      // dot_general_c29
+      if (blockSizes.empty() &&
+          (scaleSize == 0 ? operandSize != 0
+                          : scaleSize > 1 && operandSize % scaleSize != 0)) {
+        return emitOptionalError(location, "scale_factor dimension at axis ",
+                                 dim, " for ", side,
+                                 " must evenly divide operand dimension size (",
+                                 operandSize, " vs ", scaleSize, ")");
+      }
+      // dot_general_c40
+      if (!blockSizes.empty() && operandSize > 0 &&
+          (scaleSize == 0 ||
+           blockSizes[dim] < (operandSize + scaleSize - 1) / scaleSize)) {
+        return emitOptionalError(
+            location, "block_scaling_config for ", side, " at axis ", dim,
+            ": scale_factor dimension size (", scaleSize,
+            ") times block size (", blockSizes[dim],
+            ") must cover the operand dimension size (", operandSize, ")");
+      }
+      // A stride above 1 splits each block into chunks of `step` elements that
+      // start `stride` apart, repeating every superblock. An empty dimension
+      // has no blocks to check.
+      if (strides.empty() || strides[dim] <= 1 || operandSize == 0) continue;
+      int64_t stride = strides[dim];
+      int64_t step = steps[dim];
+      // c29, c40 and the empty dimension check above make blockSize positive.
+      int64_t blockSize =
+          blockSizes.empty() ? operandSize / scaleSize : blockSizes[dim];
+      // dot_general_c32, dot_general_c33, dot_general_c34
+      bool valid = step >= 1 && blockSize % step == 0 && stride % step == 0;
+      if (valid) {
+        int64_t superblock = blockSize / step * stride;
+        valid = superblock > 0 && operandSize % superblock == 0;
+      }
+      if (!valid) {
+        return emitOptionalError(
+            location, "block_scaling_config for ", side, " at axis ", dim,
+            ": expected steps to divide the block size (", blockSize,
+            "), strides to be a multiple of steps, and the operand size (",
+            operandSize, ") to be a multiple of the superblock size, but got ",
+            "steps=", step, ", strides=", stride);
+      }
+    }
+  }
+  return success();
+}
+
+LogicalResult verifyDotGeneralSparsity(
+    std::optional<Location> location, Value lhs, Value rhs,
+    ValueRange extOperands, ArrayRef<int64_t> lhsContractingDimensions,
+    ArrayRef<int64_t> rhsContractingDimensions,
+    std::optional<DotSparsity> lhsSparsity,
+    std::optional<DotSparsity> rhsSparsity, llvm::SmallBitVector& seen) {
+  for (auto [side, operand, contractingDims, sparsity] :
+       {std::tuple{StringRef("lhs"), lhs, lhsContractingDimensions,
+                   lhsSparsity},
+        std::tuple{StringRef("rhs"), rhs, rhsContractingDimensions,
+                   rhsSparsity}}) {
+    if (!sparsity) continue;
+    // dot_general_c25
+    int64_t indicesIdx = sparsity->idx - 2;
+    if (indicesIdx < 0 ||
+        indicesIdx >= static_cast<int64_t>(extOperands.size()) ||
+        seen.test(indicesIdx)) {
+      return emitOptionalError(
+          location, "sparsity_config for ", side,
+          " must have distinct idx referring to one of the ",
+          extOperands.size(), " extra operands");
+    }
+    seen.set(indicesIdx);
+    auto operandType = cast<ShapedType>(operand.getType());
+    int64_t n = sparsity->numNonZero;
+    int64_t m = sparsity->blockSize;
+    int64_t stride = sparsity->stride;
+    int64_t dim = sparsity->dimension;
+    // dot_general_c35, dot_general_c36, dot_general_c37
+    // Only 1:m sparsity is supported until the n > 1 layout is defined.
+    if (n != 1 || m <= 1 || stride < 1 || dim < 0 ||
+        (operandType.hasRank() && dim >= operandType.getRank())) {
+      return emitOptionalError(
+          location, "StructuredSparsity invariants violated for ", side,
+          ": expected n == 1, m > 1, stride >= 1 and valid dimension, but got "
+          "n=",
+          n, ", m=", m, ", stride=", stride, ", dimension=", dim);
+    }
+    // dot_general_c38
+    if (!llvm::is_contained(contractingDims, dim)) {
+      return emitOptionalError(location, "sparsity dimension ", dim, " for ",
+                               side, " must be a contracting dimension");
+    }
+    if (operandType.hasRank()) {
+      int64_t dimSize = operandType.getDimSize(dim);
+      // dot_general_c39
+      if (!ShapedType::isDynamic(dimSize) && dimSize % stride != 0) {
+        return emitOptionalError(location, "sparse operand dimension ", dim,
+                                 " size (", dimSize, ") for ", side,
+                                 " must be divisible by stride (", stride, ")");
+      }
+    }
+  }
+  return success();
+}
+
+}  // namespace
+
+LogicalResult verifyDotGeneralExtensions(
+    std::optional<Location> location, Value lhs, Value rhs,
+    ValueRange extOperands, ArrayRef<int64_t> lhsContractingDimensions,
+    ArrayRef<int64_t> rhsContractingDimensions, bool hasBlockScalingConfig,
+    std::optional<DotBlockScaling> lhsBlockScaling,
+    std::optional<DotBlockScaling> rhsBlockScaling, bool hasSparsityConfig,
+    std::optional<DotSparsity> lhsSparsity,
+    std::optional<DotSparsity> rhsSparsity) {
+  // dot_general_c27
+  if (hasBlockScalingConfig && !lhsBlockScaling && !rhsBlockScaling) {
+    return emitOptionalError(location,
+                             "block_scaling_config must specify lhs or rhs");
+  }
+  llvm::SmallBitVector seen(extOperands.size());
+  if (failed(verifyDotGeneralBlockScaling(location, lhs, rhs, extOperands,
+                                          lhsBlockScaling, rhsBlockScaling,
+                                          seen))) {
+    return failure();
+  }
+  // dot_general_c27
+  if (hasSparsityConfig && !lhsSparsity && !rhsSparsity) {
+    return emitOptionalError(location,
+                             "sparsity_config must specify lhs or rhs");
+  }
+  if (failed(verifyDotGeneralSparsity(
+          location, lhs, rhs, extOperands, lhsContractingDimensions,
+          rhsContractingDimensions, lhsSparsity, rhsSparsity, seen))) {
+    return failure();
+  }
+  // dot_general_c26
+  if (!seen.all()) {
+    return emitOptionalError(
+        location,
+        "every operand in ext_operands must be referenced by "
+        "block_scaling_config or sparsity_config");
   }
   return success();
 }

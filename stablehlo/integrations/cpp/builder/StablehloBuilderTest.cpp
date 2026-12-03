@@ -213,6 +213,35 @@ TEST(MlirBuilderTest, DotGeneralOp) {
   EXPECT_EQ(expected, debugString(*module));
 }
 
+TEST(MlirBuilderTest, DotGeneralOpExplicitResultType) {
+  std::string expected = R"mlir(module {
+  func.func @main(%arg0: tensor<2x3xi8>, %arg1: tensor<3x4xi8>) -> tensor<2x4xi32> {
+    %0 = stablehlo.dot_general %arg0, %arg1, contracting_dims = [1] x [0] : (tensor<2x3xi8>, tensor<3x4xi8>) -> tensor<2x4xi32>
+    return %0 : tensor<2x4xi32>
+  }
+})mlir";
+
+  StablehloModuleBuilder mb;
+  {  // Build Main Func
+    func::FunctionBuilder fb(mb.get(), "main");
+    auto& ctx = fb.getContext();
+    auto arg0 =
+        func::Argument(fb, makeTensorType(ctx, {2, 3}, ElementType::I8));
+    auto arg1 =
+        func::Argument(fb, makeTensorType(ctx, {3, 4}, ElementType::I8));
+    auto dotDimsAttr = DotDimensionNumbersAttr::get(
+        &ctx, /*lhsBatchingDimensions=*/{}, /*rhsBatchingDimensions=*/{},
+        /*lhsContractingDimensions=*/{1}, /*rhsContractingDimensions=*/{0});
+    auto resultType = makeTensorType(ctx, {2, 4}, ElementType::I32);
+    auto dot = stablehlo::DotGeneral(resultType, arg0, arg1, dotDimsAttr);
+    func::Return(fb, dot);
+  }
+
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_TRUE(succeeded(mlir::verify(*module)));
+  EXPECT_EQ(expected, debugString(*module));
+}
+
 TEST(MlirBuilderTest, IotaLikeStatic) {
   std::string expected = R"mlir(module {
   func.func @main(%arg0: tensor<2x3xi64>) -> tensor<2x3xi64> {
@@ -1385,6 +1414,33 @@ TEST(MlirBuilderTest, ConstantF8E5M2FNUZArray) {
                 ArrayRef<double>({0.0, -0.0, 1.0, 0.125, 0.1, 3.1415, posMax,
                                   negMax, nan, posMinDenorm, negMinDenorm}),
                 type));
+    func::Return(fb, {cst});
+  }
+
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_EQ(expected, debugString(*module));
+}
+
+TEST(MlirBuilderTest, ConstantF8E5M3FNUArray) {
+  std::string expected = R"mlir(module {
+  func.func @main() -> tensor<10xf8E5M3FNU> {
+    %cst = stablehlo.constant dense<[0.000000e+00, 1.000000e+00, 1.250000e-01, 1.015630e-01, 3.250000e+00, 1.146880e+05, 0xFF, 7.629390e-06, 0.000000e+00, 0xFF]> : tensor<10xf8E5M3FNU>
+    return %cst : tensor<10xf8E5M3FNU>
+  }
+})mlir";
+
+  StablehloModuleBuilder mb;
+  {
+    Location funcLoc = fileLineColLoc(mb->getContext(), "main.mlir", 1, 1);
+    func::FunctionBuilder fb(mb.get(), "main", funcLoc);
+    auto type = makeTensorType(fb.getContext(), {10}, ElementType::F8E5M3FNU);
+    double posMax = 114688.0;
+    double nan = std::numeric_limits<double>::quiet_NaN();
+    double posMinDenorm = 0x1p-17;
+    auto cst = stablehlo::Constant(
+        fb, makeConstant(ArrayRef<double>({0.0, 1.0, 0.125, 0.1, 3.1415, posMax,
+                                           nan, posMinDenorm, -0.0, -1.0}),
+                         type));
     func::Return(fb, {cst});
   }
 

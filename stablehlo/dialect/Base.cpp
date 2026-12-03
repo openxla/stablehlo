@@ -55,6 +55,10 @@ limitations under the License.
 namespace mlir {
 namespace hlo {
 
+bool isComplexElementType(Type type) {
+  return type.isF16() || type.isBF16() || type.isF32() || type.isF64();
+}
+
 LogicalResult verifyCompatibleShapeWithBounds(Type type1, Type type2) {
   if (failed(verifyCompatibleShape(type1, type2))) return failure();
 
@@ -397,12 +401,17 @@ FailureOr<ShapedType> inferTypeWithCustomFn(
   }
   SmallVector<int64_t> inferredSizes = to_vector(rankedTypes[0].getShape());
   SmallVector<int64_t> inferredBounds(rank, ShapedType::kDynamic);
-  ArrayRef<int64_t> bounds = encodingToBounds(rankedTypes[0].getEncoding());
+  Attribute encoding = rankedTypes[0].getEncoding();
+  ArrayRef<int64_t> bounds = encodingToBounds(encoding);
   if (!bounds.empty()) inferredBounds = to_vector(bounds);
   bool anyInputHaveBounds = !bounds.empty();
 
   for (unsigned i = 1; i < rankedTypes.size(); ++i) {
     bounds = encodingToBounds(rankedTypes[i].getEncoding());
+    if (!bounds.empty()) {
+      if (!anyInputHaveBounds) encoding = rankedTypes[i].getEncoding();
+      anyInputHaveBounds = true;
+    }
     for (int dim = 0; dim < rank; ++dim) {
       auto inferredDimAndBoundOrErr = inferDimAndBoundFn(
           location, dim,
@@ -419,7 +428,7 @@ FailureOr<ShapedType> inferTypeWithCustomFn(
   return {RankedTensorType::get(
       inferredSizes, rankedTypes[0].getElementType(),
       boundsToEncoding(
-          rankedTypes[0].getEncoding(),
+          encoding,
           // Empty array as argument is an indicator to boundsToEncoding() that
           // there are no bounds at all in inputs, thus sparsity attributes will
           // be included in the return type
@@ -646,6 +655,8 @@ FailureOr<KnownDotAlgorithm> getKnownDotAlgorithm(
   // Only support single component for now.
   if (lhsComponentCount != 1 || rhsComponentCount != 1) return failure();
 
+  // Types that are supported for ANY_F8 dot algorithms. E8M0FNU and E5M3FNU
+  // are deliberately omitted from this list.
   auto isAnyF8 = [](Type t) {
     return llvm::isa<Float8E3M4Type, Float8E4M3Type, Float8E4M3FNType,
                      Float8E5M2Type, Float8E4M3FNUZType, Float8E4M3B11FNUZType,
