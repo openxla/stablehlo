@@ -38,6 +38,7 @@ def StableHLO_Dialect : Dialect {
 
   let useDefaultAttributePrinterParser = 0;
   let useDefaultTypePrinterParser = 0;
+  let useStrictPropertiesInAssemblyFormat = 0;
 }
 
 class StableHLO_Op<string mnemonic, list<Trait> traits = []> :
@@ -393,6 +394,33 @@ def StableHLO_Expm1Op: StableHLO_UnaryElementwiseOp<"exponential_minus_one",
   }];
 }
 
+def StableHLO_Exp2Op: StableHLO_UnaryElementwiseOp<"exp2",
+    [HLO_CompatibleOperandsAndResultType],
+    HLO_FpComplexOrQuantizedIntTensor> {
+  let summary = "Exp2 operation";
+  let description = [{
+    Performs element-wise base-2 exponential operation on `operand` tensor and
+    produces a `result` tensor.
+
+    See:
+    https://github.com/openxla/stablehlo/blob/main/docs/spec.md#exp2
+
+    Example:
+    ```mlir
+    %result = stablehlo.exp2 %operand : tensor<2x2xf64>
+    ```
+  }];
+  let arguments = (ins HLO_FpComplexOrQuantizedIntTensor:$operand,
+                       DefaultValuedOptionalAttr<StableHLO_ResultAccuracyAttr,
+                       "::mlir::stablehlo::ResultAccuracyMode::DEFAULT">:$result_accuracy);
+  let results = (outs HLO_FpComplexOrQuantizedIntTensor:$result);
+  let hasVerifier = 1;
+
+  let assemblyFormat = [{
+    $operand attr-dict `:` custom<SameOperandsAndResultType>(type($operand), type($result))
+  }];
+}
+
 def StableHLO_FloorOp: StableHLO_UnaryElementwiseOp<"floor",
     [HLO_CompatibleOperandsAndResultType], HLO_FpOrQuantizedIntTensor> {
   let summary = "Floor operation";
@@ -493,6 +521,33 @@ def StableHLO_Log1pOp: StableHLO_UnaryElementwiseOp<"log_plus_one",
     Example:
     ```mlir
     %result = stablehlo.log_plus_one %operand : tensor<5xf64>
+    ```
+  }];
+  let arguments = (ins HLO_FpComplexOrQuantizedIntTensor:$operand,
+                       DefaultValuedOptionalAttr<StableHLO_ResultAccuracyAttr,
+                       "::mlir::stablehlo::ResultAccuracyMode::DEFAULT">:$result_accuracy);
+  let results = (outs HLO_FpComplexOrQuantizedIntTensor:$result);
+  let hasVerifier = 1;
+
+  let assemblyFormat = [{
+    $operand attr-dict `:` custom<SameOperandsAndResultType>(type($operand), type($result))
+  }];
+}
+
+def StableHLO_Log2Op: StableHLO_UnaryElementwiseOp<"log2",
+    [HLO_CompatibleOperandsAndResultType],
+    HLO_FpComplexOrQuantizedIntTensor> {
+  let summary = "Log2 operation";
+  let description = [{
+    Performs element-wise base-2 logarithm operation on `operand` tensor and
+    produces a `result` tensor.
+
+    See:
+    https://github.com/openxla/stablehlo/blob/main/docs/spec.md#log2
+
+    Example:
+    ```mlir
+    %result = stablehlo.log2 %operand : tensor<2x2xf64>
     ```
   }];
   let arguments = (ins HLO_FpComplexOrQuantizedIntTensor:$operand,
@@ -904,8 +959,8 @@ def StableHLO_ComplexOp: StableHLO_BinaryElementwiseOp<"complex",
     ```
   }];
   let arguments = (ins
-     HLO_Fp32Or64Tensor:$lhs /*complex_i1*/,
-     HLO_Fp32Or64Tensor:$rhs /*complex_i2*/
+     HLO_ComplexElementTypeTensor:$lhs /*complex_i1*/,
+     HLO_ComplexElementTypeTensor:$rhs /*complex_i2*/
   );
   let results = (outs
      HLO_ComplexTensor:$result
@@ -2525,8 +2580,9 @@ def StableHLO_CompositeOp : StableHLO_Op<"composite", [DeclareOpInterfaceMethods
       "::mlir::TypeRange":$resultTypes, "::mlir::ValueRange":$inputs,
       "::mlir::ArrayRef<::mlir::NamedAttribute>":$attributes
     ), [{
-      build($_builder, $_state, resultTypes, inputs, attributes,
-            /*regionsCount=*/0);
+      $_state.addOperands(inputs);
+      buildPropertiesAndDiscardableAttributes($_state, attributes);
+      $_state.addTypes(resultTypes);
     }]>,
     OpBuilder<(ins
       "::mlir::TypeRange":$resultTypes, "::mlir::ValueRange":$inputs,
@@ -2743,6 +2799,22 @@ def StableHLO_DotGeneralOp: StableHLO_ShapedInterfaceOp<"dot_general",
     Computes dot products between slices of `lhs` and slices of `rhs` and
     produces a `result` tensor.
 
+    Optionally accepts trailing `ext_operands` referenced by
+    `block_scaling_config` (`#stablehlo.block_scaling_config`) and
+    `sparsity_config` (`#stablehlo.sparsity_config`) using absolute operand
+    indices (where `lhs` is 0, `rhs` is 1, and `ext_operands[i]` is `i + 2`):
+    * `block_scaling_config`: `#stablehlo.block_scaling_config<lhs = #stablehlo.tensor_block_scaling_config<scale_idx = <i64>, zero_idx = <i64>, strides = [...], steps = [...]>, rhs = ...>`.
+      The referenced scale tensor must have the same rank as the operand and
+      each scale dimension size must evenly divide the corresponding operand
+      dimension size.
+    * `sparsity_config`: `#stablehlo.sparsity_config<lhs = #stablehlo.tensor_sparsity_config<num_non_zero = <i64>, block_size = <i64>, dimension = <i64>, stride = <i64>, idx = <i64>>, rhs = ...>`
+      describing structured sparsity along a contracting dimension
+      (`num_non_zero == 1`, `block_size > 1`, `stride >= 1`). Along the sparse
+      contracting dimension, the operand has compressed size
+      `K * num_non_zero / block_size` while its logical contracting size is `K`.
+      With `stride = 1` each sparsity block is `block_size` consecutive
+      elements; with `stride = k` its elements are `k` apart.
+
     See:
     https://github.com/openxla/stablehlo/blob/main/docs/spec.md#dot_general
 
@@ -2761,15 +2833,30 @@ def StableHLO_DotGeneralOp: StableHLO_ShapedInterfaceOp<"dot_general",
     HLO_TensorOrPerAxisQuantizedTensor:$rhs /*dot_general_i2*/,
     StableHLO_DotDimensionNumbers:$dot_dimension_numbers /*dot_general_i3, dot_general_i4, dot_general_i5, dot_general_i6*/,
     OptionalAttr<StableHLO_PrecisionConfigAttr>:$precision_config /*dot_general_i7*/,
-    OptionalAttr<StableHLO_DotAlgorithm>:$algorithm
+    OptionalAttr<StableHLO_DotAlgorithm>:$algorithm,
+    Variadic<HLO_Tensor>:$ext_operands,
+    OptionalAttr<StableHLO_BlockScalingConfig>:$block_scaling_config,
+    OptionalAttr<StableHLO_SparsityConfig>:$sparsity_config
   );
 
   let results = (outs HLO_TensorOrPerAxisQuantizedTensor);
   let hasVerifier = 1;
 
+  let builders = [
+    OpBuilder<(ins "::mlir::Type":$resultType, "::mlir::Value":$lhs,
+      "::mlir::Value":$rhs, "::mlir::Attribute":$dot_dimension_numbers,
+      CArg<"::mlir::Attribute", "{}">:$precision_config,
+      CArg<"::mlir::Attribute", "{}">:$algorithm), [{
+      build($_builder, $_state, resultType, lhs, rhs,
+            ::llvm::cast<DotDimensionNumbersAttr>(dot_dimension_numbers),
+            ::llvm::dyn_cast_or_null<::mlir::ArrayAttr>(precision_config),
+            ::llvm::dyn_cast_or_null<DotAlgorithmAttr>(algorithm), {}, {}, {});
+    }]>
+  ];
+
   // Use empty `` to prevent extra whitespace before precision config.
   let assemblyFormat = [{
-    $lhs `,` $rhs `,` custom<DotDimensionNumbers>($dot_dimension_numbers) ``
+    $lhs `,` $rhs `,` (`[` $ext_operands^ `]` `,`)? custom<DotDimensionNumbers>($dot_dimension_numbers) ``
     custom<PrecisionConfigAndAlgorithm>($precision_config, $algorithm) attr-dict
       `:` functional-type(operands, results)
   }];
@@ -2780,6 +2867,10 @@ def StableHLO_DotGeneralOp: StableHLO_ShapedInterfaceOp<"dot_general",
 
     /// Determines if this DotGeneral instance can be expressed as a DotOp.
     bool isSimpleDot();
+
+    /// Returns true if this dot has extra operands, block scaling or sparsity.
+    /// Passes that only understand plain dots must not rewrite such dots.
+    bool hasExtensions();
   }];
 }
 
@@ -2874,6 +2965,50 @@ def StableHLO_FftOp: StableHLO_Op<"fft",
   let extraClassDeclaration = commonClassDeclaration # [{
     /// Interface method for ConditionallySpeculatable.
     mlir::Speculation::Speculatability getSpeculatability();
+  }];
+}
+
+def StableHLO_FmaOp: StableHLO_Op<"fma",
+    [HLO_CompatibleOperandsAndResultType /*fma_c1*/,
+     InferShapedTypeOpInterface,
+     SameOperandsAndResultShape /*fma_c1*/,
+     Elementwise,
+     HLO_SpeculatableIfAllInputsStatic,
+     NoMemoryEffect]> {
+  let summary = "Fma operation";
+  let description = [{
+    Performs element-wise single-rounded IEEE-754 fused multiply-add of `a`,
+    `b`, and `c` tensors and produces a `result` tensor.
+
+    See:
+    https://github.com/openxla/stablehlo/blob/main/docs/spec.md#fma
+
+    Example:
+    ```mlir
+    %result = stablehlo.fma %a, %b, %c : tensor<3xf32>
+    ```
+  }];
+  let arguments = (ins
+    HLO_FpTensor:$a, /*fma_i1*/
+    HLO_FpTensor:$b, /*fma_i2*/
+    HLO_FpTensor:$c /*fma_i3*/
+  );
+
+  let results = (outs HLO_FpTensor:$result);
+
+  let extraClassDeclaration = commonClassDeclaration # [{
+    LogicalResult reifyReturnTypeShapes(
+        OpBuilder& builder, ValueRange operands,
+        SmallVectorImpl<Value>& reifiedReturnShapes) {
+      return ::mlir::hlo::deriveShapeFromOperand(&builder, getOperation(),
+                                                 operands.front(),
+                                                 &reifiedReturnShapes);
+    }
+  }];
+
+  let assemblyFormat = [{
+    $a `,` $b `,` $c attr-dict
+      `:` custom<SameOperandsAndResultType>(type($a), type($b), type($c), type($result))
   }];
 }
 

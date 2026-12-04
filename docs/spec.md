@@ -270,10 +270,11 @@ SignedIntegerType ::= 'si2' | 'si4' | 'si8' | 'si16' | 'si32' | 'si64'
 UnsignedIntegerType ::= 'ui2' | 'ui4' | 'ui8' | 'ui16' | 'ui32' | 'ui64'
 FloatType ::= 'f4E2M1FN' | 'f6E2M3FN' | 'f6E3M2FN' | 'f8E3M4' | 'f8E4M3'
             | 'f8E4M3FN' | 'f8E4M3FNUZ' | 'f8E4M3B11FNUZ' | 'f8E5M2'
-            | 'f8E5M2FNUZ' | 'f8E8M0FNU' | 'bf16' | 'f16' | 'f32' | 'f64'
+            | 'f8E5M2FNUZ' | 'f8E5M3FNU' | 'f8E8M0FNU' | 'bf16' | 'f16'
+            | 'f32' | 'f64'
 TensorFloat32 ::= 'tf32'
 ComplexType ::= 'complex' '<' ComplexElementType '>'
-ComplexElementType ::= 'f32' | 'f64'
+ComplexElementType ::= 'f16' | 'bf16' | 'f32' | 'f64'
 ```
 
 **Element types** represent elements of tensor types. Unlike in many programming
@@ -311,10 +312,13 @@ values of type `tensor<T>`).
   * `f4E2M1FN`, `f6E2M3FN`, `f6E3M2FN` and `f8E8M0FNU` MX (microscaling) types
     described in
     [OCP Microscaling Formats Specification](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf).
+  * `f8E5M3FNU` type corresponding to the `ue5m3` format described in
+    [PTX Alternate Floating Point Data Formats](https://docs.nvidia.com/cuda/parallel-thread-execution/#alternate-floating-point-data-formats).
 * **Complex types** represent complex values that have a **real part**
   and an **imaginary part** of the same **element type**. Supported complex
-  types are `complex<f32>` (both parts are of type `f32`) and `complex<f64>`
-  (both parts are of type `f64`).
+  types are `complex<f16>` (both parts are of type `f16`), `complex<bf16>`
+  (both parts are of type `bf16`), `complex<f32>` (both parts are of type
+  `f32`) and `complex<f64>` (both parts are of type `f64`).
 
 ```ebnf
 FunctionType ::= '(' InputTypes ')' '->' '(' OutputTypes ')'
@@ -2060,6 +2064,19 @@ For floating-point element types with `compare_type = TOTALORDER`, the op
 uses the combination of `totalOrder` and `compareQuietEqual` operations from
 IEEE-754.
 
+For floating-point element types with `compare_type = WEAKORDER`, the op
+implements a total preorder (strict weak ordering) where `-0.0` and `+0.0` are
+treated as equal, and all `NaN` representations are treated as equal to each
+other and greater than `+infinity`:
+
+* `EQ`: `compareQuietEqual(lhs, rhs) || (is_nan(lhs) && is_nan(rhs))`.
+* `NE`: `!EQ(lhs, rhs)`.
+* `GE`: `GT(lhs, rhs) || EQ(lhs, rhs)`.
+* `GT`: `LT(rhs, lhs)`.
+* `LE`: `LT(lhs, rhs) || EQ(lhs, rhs)`.
+* `LT`: `(!is_nan(lhs) && is_nan(rhs)) ||`
+  `(!is_nan(lhs) && !is_nan(rhs) && compareQuietLess(lhs, rhs))`.
+
 For complex element types, lexicographic comparison of `(real, imag)` pairs is
 performed using the provided `comparison_direction` and `compare_type`.
 Imposing an ordering on complex numbers involves surprising semantics,
@@ -2072,12 +2089,12 @@ comparison_direction)`.
 
 #### Inputs
 
-| Label | Name                   | Type                                                    | Constraints |
-|-------|------------------------|---------------------------------------------------------|-------------|
-| (I1)  | `lhs`                  | tensor or per-tensor quantized tensor                   | (C1-C3)     |
-| (I2)  | `rhs`                  | tensor or per-tensor quantized tensor                   | (C1-C2)     |
-| (I3)  | `comparison_direction` | enum of `EQ`, `NE`, `GE`, `GT`, `LE`, and `LT`          |             |
-| (I4)  | `compare_type`         | enum of `FLOAT`, `TOTALORDER`, `SIGNED`, and `UNSIGNED` | (C3)        |
+| Label | Name                   | Type                                                                                    | Constraints |
+|-------|------------------------|-----------------------------------------------------------------------------------------|-------------|
+| (I1)  | `lhs`                  | tensor or per-tensor quantized tensor                                                   | (C1-C3)     |
+| (I2)  | `rhs`                  | tensor or per-tensor quantized tensor                                                   | (C1-C2)     |
+| (I3)  | `comparison_direction` | enum of `EQ`, `NE`, `GE`, `GT`, `LE`, and `LT`                                          |             |
+| (I4)  | `compare_type`         | optional enum of `NOTYPE`, `FLOAT`, `TOTALORDER`, `WEAKORDER`, `SIGNED`, and `UNSIGNED` | (C3)        |
 
 #### Outputs
 
@@ -2090,10 +2107,11 @@ comparison_direction)`.
 * (C1) `baseline_element_type(lhs) = baseline_element_type(rhs)`.
 * (C2) `shape(lhs) = shape(rhs) = shape(result)`.
 * (C3) `compare_type` is defined as:
-  * `SIGNED` if `is_signed_integer(element_type(lhs))`.
-  * `UNSIGNED` if `is_unsigned_integer(element_type(lhs)) or
-    is_boolean(element_type(lhs))`.
-  * `FLOAT` or `TOTALORDER` if `is_float(element_type(lhs))`.
+  * `NOTYPE`, `SIGNED` (deprecated), or `UNSIGNED` (deprecated) if
+    `is_signed_integer(element_type(lhs))`,
+    `is_unsigned_integer(element_type(lhs))`, or
+    `is_boolean(element_type(lhs))`.
+  * `FLOAT`, `TOTALORDER`, or `WEAKORDER` if `is_float(element_type(lhs))`.
   * `FLOAT` if `is_complex(element_type(lhs))`.
 
 #### Examples
@@ -2119,10 +2137,10 @@ imaginary values, `lhs` and `rhs`, and produces a `result` tensor.
 
 #### Inputs
 
-| Label | Name  | Type                          | Constraints |
-|-------|-------|-------------------------------|-------------|
-| (I1)  | `lhs` | tensor of type `f32` or `f64` | (C1-C3)     |
-| (I2)  | `rhs` | tensor of type `f32` or `f64` | (C1)        |
+| Label | Name  | Type                                         | Constraints |
+|-------|-------|----------------------------------------------|-------------|
+| (I1)  | `lhs` | tensor of type `f16`, `bf16`, `f32` or `f64` | (C1-C3)     |
+| (I2)  | `rhs` | tensor of type `f16`, `bf16`, `f32` or `f64` | (C1)        |
 
 #### Outputs
 
@@ -2305,6 +2323,13 @@ represented in the destination type, the result value is that exact
 representation. Otherwise, the behavior is TBD
 ([#180](https://github.com/openxla/stablehlo/issues/180)).
 
+For conversions to an **unsigned floating-point** type (e.g. `f8E5M3FNU` or
+`f8E8M0FNU`), negative source values are handled as follows:
+
+* Finite negative values (`< 0`), `-inf` and `-nan` are converted to `nan`.
+* `-0.0` is converted to `+0.0` if the destination type can represent zero,
+  and to `nan` otherwise (for `f8E8M0FNU`).
+
 For conversions involving **floating-point-to-integer**, the fractional part is
 truncated. If the truncated value cannot be represented in the destination type,
 the behavior is TBD ([#180](https://github.com/openxla/stablehlo/issues/180)).
@@ -2366,6 +2391,7 @@ More formally, consider the following reframing of the inputs in terms of `lhs`
 in order to be able to express windows of `lhs`:
 
 <!-- markdownlint-disable line-length -->
+
 * `lhs_window_dimensions = lhs_shape(dim(lhs, input_batch_dimension), dim(rhs, kernel_spatial_dimensions), dim(lhs, input_feature_dimension))`.
 * `lhs_window_strides = lhs_shape(1, window_strides, 1)`.
 * `lhs_padding = lhs_shape([0, 0], padding, [0, 0])`.
@@ -2462,6 +2488,7 @@ For hybrid quantized types, performs `hybrid_dequantize_then_op(
 #### Constraints
 
 <!-- markdownlint-disable line-length -->
+
 * (C1) `N = rank(lhs) = rank(rhs)`.
 * (C2) `size(window_strides) = N - 2`.
 * (C3) `0 < window_strides`.
@@ -2509,7 +2536,9 @@ For hybrid quantized types, performs `hybrid_dequantize_then_op(
     * `num_windows = is_empty_window[lhs_dim] ? 0 : floor((padded_input_shape[lhs_dim] - dilated_window_shape[lhs_dim]) / window_strides[spatial_dim]) + 1`.
 * (C26) `rank(result) = N`.
 * If the operation uses non-quantized tensors:
-  * (C27) `element_type(lhs) = element_type(rhs) = element_type(result)`.
+  * (C27) `element_type(lhs) = element_type(rhs) = element_type(result)` or
+    (`is_fp8(element_type(lhs))` and `is_fp8(element_type(rhs))` and
+    `element_type(result) = element_type(lhs)`).
 * If the operation uses quantized tensors:
   * (C28) `is_quantized(lhs) = is_quantized(result) and is_quantized(rhs)`.
   * (C29) If `is_per_axis_quantized(rhs)`,
@@ -2748,7 +2777,10 @@ Performs element-wise division of dividend `lhs` and divisor `rhs` tensors and
 produces a `result` tensor. Depending on the element type, does the following:
 
 * For integers: integer division which produces the algebraic quotient with any
-  fractional part discarded.
+  fractional part discarded. If `rhs` is zero, or, for signed integer types,
+  `lhs` is the minimum representable value and `rhs` is `-1`, the
+  corresponding element of `result` is an implementation-defined value of the
+  element type of `result`.
 * For floats: `division` from IEEE-754.
 * For complex numbers: complex division.
 * For quantized types:
@@ -2792,6 +2824,7 @@ Computes dot products between slices of `lhs` and slices of `rhs` and produces a
 More formally, `result[result_index] = dot_product`, where:
 
 <!-- markdownlint-disable line-length -->
+
 * `lhs_result_dimensions = [d for d in axes(lhs) and d not in lhs_batching_dimensions and d not in lhs_contracting_dimensions]`.
 * `rhs_result_dimensions = [d for d in axes(rhs) and d not in rhs_batching_dimensions and d not in rhs_contracting_dimensions]`.
 * `result_batching_index + result_lhs_index + result_rhs_index = result_index`
@@ -2901,6 +2934,57 @@ See [`xla_data.proto > Algorithm`](https://github.com/openxla/xla/blob/e8a707554
 for some supported algorithm values. Ticket #2483 captures the plan to create a
 centralized doc on supported algorithms by backend.
 
+`ext_operands` holds the extra tensors that `block_scaling_config` and
+`sparsity_config` refer to: scale factors, zero points and sparsity indices. An
+operand index counts `lhs` as 0, `rhs` as 1 and `ext_operands[i]` as `i + 2`.
+When either config is present, `dot_general` is computed as above on
+`effective_lhs` and `effective_rhs` in place of `lhs` and `rhs`. An operand
+with no entry in either config is used as is.
+
+If `sparsity_config` has an entry for operand `x` with `num_non_zero = n`,
+`block_size = m`, `stride = s`, `dimension = d` and `idx = t_idx`, then `x`
+stores `n` of every `m` elements along `d`, and `t = operands[t_idx]` holds the
+position of each stored element within its group. Currently `n = 1`. A group
+takes `m` elements that are `s` apart, so `s` groups interleave in every
+`m * s` elements, and `s = 1` means contiguous groups.
+`effective_x = densify(x, t)` has `dim(effective_x, d) = dim(x, d) * m`. For
+every index `i` of `x`, `effective_x[j] = x[i]`, where `j` equals `i` except
+along `d`, and `effective_x` is zero everywhere else. With `c = i[d]`:
+
+<!-- markdownlint-disable line-length -->
+* If `s = 1`, stored element `c` is the only element kept from group `c`, which
+  covers `m` consecutive elements: `j[d] = c * m + t[i]`.
+* Otherwise, the `s` interleaved groups of a region of `m * s` elements each
+  keep one element. Stored element `c` lies in region `c // s` and belongs to
+  group `c % s` of that region, whose elements are `s` apart:
+  `j[d] = (c // s) * m * s + t[i] * s + c % s`. With `s = 1`, this reduces to
+  the formula above.
+<!-- markdownlint-enable line-length -->
+
+If `block_scaling_config` has an entry for operand `x` with
+`scale_idx = s_idx`, optional `zero_idx = z_idx`, `strides`, `steps` and
+`block_sizes`, then `scale = operands[s_idx]` holds one scale factor per block
+of `x`, and `zero = operands[z_idx]`, or 0 if `zero_idx` is absent, holds one
+zero point per block. The block size along dimension `j` is
+`b_j = block_sizes[j]` if `block_sizes` is not empty, and
+`b_j = dim(x, j) / dim(scale, j)` otherwise. Explicit block sizes allow padded
+scales. Element `i` of `x` belongs to block
+`blk(i) = [blk_0(i[0]), ..., blk_{rank(x)-1}(i[rank(x)-1])]`, where:
+
+<!-- markdownlint-disable line-length -->
+* If `strides` is empty or `strides[j] <= 1`, blocks are contiguous:
+  `blk_j(k) = k // b_j`.
+* Otherwise, with `p = steps[j]` and `q = strides[j]`, each block is split into
+  chunks of `p` adjacent elements, consecutive chunks of a block start `q`
+  elements apart, and the pattern repeats every superblock of
+  `u = (b_j / p) * q` elements: `blk_j(k) = (k // u) * (q / p) + (k % q) // p`.
+* `effective_x[i] = (x[i] - zero[blk(i)]) * scale[blk(i)]`.
+<!-- markdownlint-enable line-length -->
+
+If an operand is both sparse and block scaled, its scaling blocks are defined
+on the stored (compressed) operand, and pruned elements stay zero:
+`effective_x = densify((x - zero[blk]) * scale[blk], t)`.
+
 #### Inputs
 
 | Label | Name                           | Type                                                         | Constraints                                    |
@@ -2919,6 +3003,9 @@ centralized doc on supported algorithms by backend.
 | (I12) | `rhs_component_count`          | constant of type `si32`                                      | (C21), (C23)                                   |
 | (I13) | `num_primitive_operations`     | constant of type `si32`                                      | (C21), (C24)                                   |
 | (I14) | `allow_imprecise_accumulation` | constant of type `bool`                                      | (C21)                                          |
+| (I15) | `ext_operands`                 | variadic number of tensors                                   | (C25-C26)                                      |
+| (I16) | `block_scaling_config`         | optional block scaling of `lhs` and `rhs`                    | (C25), (C27-C34), (C40)                        |
+| (I17) | `sparsity_config`              | optional structured sparsity of `lhs` and `rhs`              | (C25), (C27), (C35-C39)                        |
 
 #### Outputs
 
@@ -2965,6 +3052,33 @@ centralized doc on supported algorithms by backend.
   * (C22) `0 < lhs_component_count`.
   * (C23) `0 < rhs_component_count`.
   * (C24) `0 < num_primitive_operations`.
+* (C25) Each `scale_idx`, `zero_idx` and `idx` is in
+  `[2, size(ext_operands) + 2)`, and no two of them are equal.
+* (C26) Every element of `ext_operands` is referred to by `block_scaling_config`
+  or `sparsity_config`.
+* (C27) `block_scaling_config` and `sparsity_config`, if present, each have an
+  `lhs` or an `rhs` entry.
+* For each block scaling entry of operand `x`:
+  * (C28) `rank(scale) = rank(x)`.
+  * (C29) If `block_sizes` is empty, `dim(x, j) % dim(scale, j) = 0` for every
+    `j` with `dim(scale, j) > 1`, and `dim(scale, j) > 0` for every `j` with
+    `dim(x, j) > 0`.
+  * (C30) If `zero_idx` is present, `shape(zero) = shape(scale)`.
+  * (C31) `strides` and `steps` are both empty or both of size `rank(x)`.
+  * (C40) `block_sizes` is empty, or has size `rank(x)`, `0 < block_sizes[j]`
+    and `dim(scale, j) * block_sizes[j] >= dim(x, j)` for every `j`.
+  * For every `j` with `strides[j] > 1`, where `b_j` is the block size above:
+    * (C32) `0 < steps[j]` and `b_j % steps[j] = 0`.
+    * (C33) `strides[j] % steps[j] = 0`.
+    * (C34) `dim(x, j) % ((b_j / steps[j]) * strides[j]) = 0`.
+* For each sparsity entry of operand `x`:
+  * (C35) `num_non_zero = 1`.
+  * (C36) `block_size > 1`.
+  * (C37) `stride >= 1`.
+  * (C38) `dimension` is one of the contracting dimensions of `x`.
+  * (C39) `dim(x, dimension) % stride = 0`.
+  * (C10) and (C12) apply to the dense shape of `x`, with
+    `dim(x, dimension) * block_size` in place of `dim(x, dimension)`.
 
 #### Examples
 
@@ -3132,6 +3246,7 @@ op, but the padding is specified dynamically via `padding`.
 #### Constraints
 
 <!-- markdownlint-disable line-length -->
+
 * (C1) `N = rank(lhs) = rank(rhs)`.
 * (C2) `size(window_strides) = N - 2`.
 * (C3) `0 < window_strides`.
@@ -3179,7 +3294,9 @@ op, but the padding is specified dynamically via `padding`.
     * `num_windows = is_empty_window[lhs_dim] ? 0 : floor((padded_input_shape[lhs_dim] - dilated_window_shape[lhs_dim]) / window_strides[spatial_dim]) + 1`.
 * (C26) `rank(result) = N`.
 * If the operation uses non-quantized tensors:
-  * (C27) `element_type(lhs) = element_type(rhs) = element_type(result)`.
+  * (C27) `element_type(lhs) = element_type(rhs) = element_type(result)` or
+    (`is_fp8(element_type(lhs))` and `is_fp8(element_type(rhs))` and
+    `element_type(result) = element_type(lhs)`).
 * If the operation uses quantized tensors:
   * (C28) `is_quantized(lhs) = is_quantized(result) and is_quantized(rhs)`.
   * (C29) If `is_per_axis_quantized(rhs)`,
@@ -3608,6 +3725,49 @@ More formally, `result[result_index]` is defined as:
 
 &nbsp;[More Examples](https://github.com/openxla/stablehlo/tree/main/stablehlo/tests/interpret/dynamic_update_slice.mlir)
 
+### exp2
+
+#### Semantics
+
+Performs element-wise base-2 exponential operation on `operand` tensor and
+produces a `result` tensor. Depending on the element type, does the following:
+
+* For floats: `exp2` from IEEE-754.
+* For complex numbers: complex base-2 exponential.
+* For quantized types: `dequantize_op_quantize(exp2, operand, type(result))`.
+
+#### Inputs
+
+| Label | Name              | Type                 | Constraints |
+| ----- | ----------------- | -------------------- | ----------- |
+| (I1)  | `operand`         | tensor of            | (C1)        |
+:       :                   : floating-point or    :             :
+:       :                   : complex type or      :             :
+:       :                   : per-tensor quantized :             :
+:       :                   : tensor               :             :
+| (I2)  | `result_accuracy` | optional             |             |
+:       :                   : `ResultAccuracyAttr` :             :
+:       :                   : (default `DEFAULT`)  :             :
+
+#### Outputs
+
+| Name     | Type                                        | Constraints |
+| -------- | ------------------------------------------- | ----------- |
+| `result` | tensor of floating-point or complex type or | (C1)        |
+:          : per-tensor quantized tensor                 :             :
+
+#### Constraints
+
+* (C1) `baseline_type(operand) = baseline_type(result)`.
+
+#### Examples
+
+```mlir
+// %operand: [[0.0, 1.0], [2.0, 3.0]]
+%result = "stablehlo.exp2"(%operand) : (tensor<2x2xf64>) -> tensor<2x2xf64>
+// %result: [[1.0, 2.0], [4.0, 8.0]]
+```
+
 ### exponential
 
 #### Semantics
@@ -3771,15 +3931,16 @@ for `fft_type = RFFT`. For example, for `L = 3`:
     have the same complex type.
   * If `fft_type = IFFT`, `element_type(operand)` and `element_type(result)`
     have the same complex type.
-  * If `fft_type = RFFT`, `element_type(operand)` is a floating-point type and
-    `element_type(result)` is a complex type of the same floating-point
-    semantics.
+  * If `fft_type = RFFT`, `element_type(operand)` is `f16`, `bf16`, `f32` or
+    `f64` and `element_type(result)` is a complex type of the same
+    floating-point semantics.
   * If `fft_type = IRFFT`, `element_type(operand)` is a complex type and
     `element_type(result)` is a floating-point type of the same floating-point
     semantics.
 * (C3) `1 <= size(fft_length) <= 3`.
 * (C4) If among `operand` and `result`, there is a tensor `real` of a
 floating-point type, then `shape(real)[-size(fft_length):] = fft_length`.
+
 * (C5) `shape(result) = shape(operand)` except for:
   * If `fft_type = RFFT`,
     `dim(result, -1) = dim(operand, -1) = 0 ? 0 : dim(operand, -1) / 2 + 1`.
@@ -3832,6 +3993,58 @@ specification. For quantized types, performs
 
 &nbsp;[More Examples](https://github.com/openxla/stablehlo/tree/main/stablehlo/tests/interpret/floor.mlir)
 
+### fma
+
+#### Semantics
+
+Performs element-wise single-rounded IEEE-754 fused multiply-add of `a`, `b`,
+and `c` tensors and produces a `result` tensor.
+
+More formally, for all `i` in `index_space(result)`:
+`result[i]` is the single-rounded IEEE-754 `fusedMultiplyAdd(a[i], b[i], c[i])`
+result, computed as if with unbounded range and precision and rounded once to
+the target floating-point type.
+
+Note that upcasting to a higher-precision floating-point type, computing `fma`
+in that type, and rounding back to the target type is not in general a valid
+implementation because of double rounding (and intermediate overflow or
+underflow when the wider type has the same exponent range, such as `bf16` and
+`f32`). For example, in `bf16`, `a = 1.5`, `b = 1 + 2^-7`, and `c = -2^-24`
+have exact `a * b + c` just below the `bf16` midpoint `1.5 + 2^-7 + 2^-8`, so
+single-rounded `bf16` `fma` returns `1.5 + 2^-7`, whereas computing `fma` in
+`f32` first rounds to the midpoint `1.5 + 2^-7 + 2^-8` and then rounds again
+to `1.5 + 2^-6`.
+
+#### Inputs
+
+| Label | Name | Type                          | Constraints |
+|-------|------|-------------------------------|-------------|
+| (I1)  | `a`  | tensor of floating-point type | (C1)        |
+| (I2)  | `b`  | tensor of floating-point type | (C1)        |
+| (I3)  | `c`  | tensor of floating-point type | (C1)        |
+
+#### Outputs
+
+| Name     | Type                          | Constraints |
+|----------|-------------------------------|-------------|
+| `result` | tensor of floating-point type | (C1)        |
+
+#### Constraints
+
+* (C1) `type(a) = type(b) = type(c) = type(result)`.
+
+#### Examples
+
+```mlir
+// %a: [1.5, 2.0, -3.0]
+// %b: [2.0, 3.0, 4.0]
+// %c: [0.5, -1.0, 2.0]
+%result = "stablehlo.fma"(%a, %b, %c) : (tensor<3xf32>, tensor<3xf32>, tensor<3xf32>) -> tensor<3xf32>
+// %result: [3.5, 5.0, -10.0]
+```
+
+&nbsp;[More Examples](https://github.com/openxla/stablehlo/tree/main/stablehlo/tests/interpret/fma.mlir)
+
 ### gather
 
 #### Semantics
@@ -3848,6 +4061,7 @@ indices and explains in detail which `operand` indices they correspond to.
 More formally, `result[result_index] = operand[operand_index]` where:
 
 <!-- markdownlint-disable line-length -->
+
 * `batch_dims = [d for d in axes(result) and d not in offset_dims]`.
 * `batch_index = result_index[batch_dims...]`.
 * `start_index` is defined as:
@@ -4336,6 +4550,49 @@ Performs element-wise logarithm operation on `operand` tensor and produces a
 ```
 
 &nbsp;[More Examples](https://github.com/openxla/stablehlo/tree/main/stablehlo/tests/interpret/log.mlir)
+
+### log2
+
+#### Semantics
+
+Performs element-wise base-2 logarithm operation on `operand` tensor and
+produces a `result` tensor. Depending on the element type, does the following:
+
+* For floats: `log2` from IEEE-754.
+* For complex numbers: complex base-2 logarithm.
+* For quantized types: `dequantize_op_quantize(log2, operand, type(result))`.
+
+#### Inputs
+
+| Label | Name              | Type                 | Constraints |
+| ----- | ----------------- | -------------------- | ----------- |
+| (I1)  | `operand`         | tensor of            | (C1)        |
+:       :                   : floating-point or    :             :
+:       :                   : complex type or      :             :
+:       :                   : per-tensor quantized :             :
+:       :                   : tensor               :             :
+| (I2)  | `result_accuracy` | optional             |             |
+:       :                   : `ResultAccuracyAttr` :             :
+:       :                   : (default `DEFAULT`)  :             :
+
+#### Outputs
+
+| Name     | Type                                        | Constraints |
+| -------- | ------------------------------------------- | ----------- |
+| `result` | tensor of floating-point or complex type or | (C1)        |
+:          : per-tensor quantized tensor                 :             :
+
+#### Constraints
+
+* (C1) `baseline_type(operand) = baseline_type(result)`.
+
+#### Examples
+
+```mlir
+// %operand: [[1.0, 2.0], [4.0, 8.0]]
+%result = "stablehlo.log2"(%operand) : (tensor<2x2xf64>) -> tensor<2x2xf64>
+// %result: [[0.0, 1.0], [2.0, 3.0]]
+```
 
 ### log_plus_one
 
@@ -5340,6 +5597,7 @@ More formally,
 #### Constraints
 
 <!-- markdownlint-disable line-length -->
+
 * (C1) `0 < size(inputs) = size(init_values) = size(results) = N`.
 * (C2) `same(shape(inputs...))`.
 * (C3) `element_type(inputs...) = element_type(init_values...)`.
@@ -5397,7 +5655,10 @@ More formally, the sign of the result is taken from the dividend, and the
 absolute value of the result is always less than the divisor's absolute value.
 The remainder is calculated as `lhs - d * rhs`, where `d` is given by:
 
-* For integers: `stablehlo.divide(lhs, rhs)`.
+* For integers: `stablehlo.divide(lhs, rhs)`. If `rhs` is zero, or, for signed
+  integer types, `lhs` is the minimum representable value and `rhs` is `-1`,
+  the corresponding element of `result` is an implementation-defined value of
+  the element type of `result`.
 * For floats: `division(lhs, rhs)` from IEEE-754 with rounding attribute
   `roundTowardZero`.
 * For complex numbers: TBD
@@ -5879,6 +6140,7 @@ undefined.
 #### Constraints
 
 <!-- markdownlint-disable line-length -->
+
 * (C1) `same(shape(inputs...))`.
 * (C2) `rank(inputs[0]) = size(update_window_dims) + size(inserted_window_dims) + size(input_batching_dims)`.
 * (C3) `same(shape(updates...))`.
@@ -6063,6 +6325,7 @@ More formally:
    ([#731](https://github.com/openxla/stablehlo/issues/731)).
 * `result[result_index] = reduce([source_values], [init_value], [0], scatter)`
  where:
+
   * `source_values = [source[source_index] for source_index in
    source_indices]`.
   * `selected_index(source_index) = operand_index` if
@@ -6093,6 +6356,7 @@ More formally:
 #### Constraints
 
 <!-- markdownlint-disable line-length -->
+
 * (C1) `element_type(operand) = element_type(source)`.
 * (C2) `shape(source) = num_windows` where:
   * `padded_operand_shape = padding[:, 0] + shape(operand) + padding[:, 1]`.
@@ -6311,8 +6575,8 @@ Python syntax as follows:
 ```python
 def sign(x):
   if is_integer(x):
-    if compare(x, 0, LT, SIGNED): return -1
-    if compare(x, 0, EQ, SIGNED): return 0
+    if compare(x, 0, LT): return -1
+    if compare(x, 0, EQ): return 0
     return 1
   elif is_float(x):
     if is_nan(x): return NaN
@@ -7483,7 +7747,7 @@ For describing syntax, this document is using the modified ISO flavor of EBNF
 syntax ([ISO/IEC 14977:1996](https://www.iso.org/standard/26153.html),
 [Wikipedia](https://en.wikipedia.org/wiki/Extended_Backus%E2%80%93Naur_form)),
 with two modifications: 1) rules are defined using `::=` rather than `=`,
-2) concatenation is expressed using juxtaposition rather than `,`.
+2\) concatenation is expressed using juxtaposition rather than `,`.
 
 For describing semantics (i.e. within "Types", "Constants" and "Ops" sections),
 we are using formulas which are based on Python syntax extended with support
@@ -7553,7 +7817,7 @@ only has `true` elements.
 ### Names
 
 In formulas, lexical scope includes: 1) global functions, 2) member definitions,
-3) local definitions. The list of global functions is provided below. The list
+3\) local definitions. The list of global functions is provided below. The list
 of element definitions depends on the program element that the notation is
 applied to:
 
@@ -7666,6 +7930,12 @@ def is_promotable(x: Type, y: Type) -> Value:
 
   return false
 ```
+
+* `is_fp8(x: Value | Placeholder | Type) -> Value` returns `true` if `x` is one
+of `Float8E4M3Type`, `Float8E4M3FNType`, `Float8E4M3B11FNUZType`,
+`Float8E4M3FNUZType`, `Float8E5M2Type`, `Float8E5M2FNUZType`,
+`Float8E5M3FNUType`, `Float8E3M4Type`, or `Float8E8M0FNUType`. If `x` is a
+value or placeholder, this function is a shortcut for `is_fp8(type(x))`.
 
 * `is_quantized(x: Value | Placeholder | Type) -> Value` is a shortcut for
 `is_quantized_tensor_element_type(x)`.

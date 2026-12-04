@@ -30,6 +30,7 @@ limitations under the License.
 #include <utility>
 #include <vector>
 
+#include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/bit.h"
 #include "llvm/Support/Errc.h"
 #include "llvm/Support/Error.h"
@@ -153,7 +154,8 @@ static llvm::ErrorOr<std::pair<char, int>> parseDescr(
   std::string typeString = header.substr(
       descrOffset + kDescrSize, needleSize - (descrOffset + kDescrSize));
 
-  if (typeString.front() != '\'' || typeString.back() != '\'')
+  if (typeString.size() < 2 || typeString.front() != '\'' ||
+      typeString.back() != '\'')
     return llvm::errc::invalid_argument;
 
   // Strip quotes from type string (i.e. '<i8' to <i8).
@@ -166,7 +168,13 @@ static llvm::ErrorOr<std::pair<char, int>> parseDescr(
   if (!std::isdigit(static_cast<unsigned char>(typeString[2])))
     return llvm::errc::invalid_argument;
 
-  return std::make_pair(typeString[1], std::stoi(typeString.substr(2)));
+  int typeSize;
+  if (llvm::StringRef(typeString)
+          .substr(2)
+          .getAsInteger(/*Radix=*/10, typeSize))
+    return llvm::errc::invalid_argument;
+
+  return std::make_pair(typeString[1], typeSize);
 }
 
 // Parses the `descr` key like `parseDescr`, additionally checking that the

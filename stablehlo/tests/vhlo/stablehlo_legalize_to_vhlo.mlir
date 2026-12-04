@@ -5,6 +5,7 @@
 // RUN: stablehlo-translate --serialize --target=current %s | stablehlo-opt --pass-pipeline='builtin.module(stablehlo-deserialize)' > %t.0
 // RUN: stablehlo-opt %s > %t.1
 // RUN: diff %t.0 %t.1
+// RUN: not stablehlo-translate --serialize --target=1.26.0 %s 2> %t && grep -q "1.26.0" %t
 // RUN: %if asserts %{ stablehlo-opt --stablehlo-legalize-to-vhlo -emit-bytecode -debug-only=vhlo-bytecode %s 2>&1 | FileCheck --check-prefix=CHECK-WARN %s %}
 // RUN: %if asserts %{ stablehlo-opt --stablehlo-legalize-to-vhlo -emit-bytecode %s | stablehlo-opt -debug-only=vhlo-bytecode 2>&1 | FileCheck --check-prefix=CHECK-WARN %s %}
 
@@ -124,6 +125,17 @@ func.func @attr_comparison_type_unsigned(%arg0: tensor<f32>, %arg1: tensor<f32>)
     comparison_direction = #stablehlo<comparison_direction EQ>,
     // CHECK: compare_type = #vhlo<comparison_type_v1 UNSIGNED>,
     compare_type = #stablehlo<comparison_type UNSIGNED>
+  } : (tensor<f32>, tensor<f32>) -> tensor<i1>
+  func.return %0 : tensor<i1>
+}
+
+// CHECK-LABEL: "attr_comparison_type_weakorder"
+// CHECK-NEXT: (%[[ARG0:.*]]: {{.*}}, %[[ARG1:.*]]: {{.*}})
+func.func @attr_comparison_type_weakorder(%arg0: tensor<f32>, %arg1: tensor<f32>) -> tensor<i1> {
+  %0 = "stablehlo.compare"(%arg0, %arg1) {
+    comparison_direction = #stablehlo<comparison_direction EQ>,
+    // CHECK: compare_type = #vhlo<comparison_type_v1 WEAKORDER>,
+    compare_type = #stablehlo<comparison_type WEAKORDER>
   } : (tensor<f32>, tensor<f32>) -> tensor<i1>
   func.return %0 : tensor<i1>
 }
@@ -687,9 +699,10 @@ func.func @default_custom_call(%arg0: tensor<f32>) -> tensor<f32> {
 // CHECK-LABEL: "default_dot_general"
 // CHECK-NEXT: (%[[ARG0:.*]]: {{.*}}, %[[ARG1:.*]]: {{.*}})
 func.func @default_dot_general(%arg0: tensor<8x8x16xf32>, %arg1: tensor<8x16x8xf32>) -> tensor<8x8x8xf32> {
-  //      CHECK: "vhlo.dot_general_v2"(%[[ARG0]], %[[ARG1]]) <{
+  //      CHECK: "vhlo.dot_general_v3"(%[[ARG0]], %[[ARG1]]) <{
   // CHECK-SAME:   accumulation_type = #vhlo.type_v1<!vhlo.none_v1>,
   // CHECK-SAME:   allow_imprecise_accumulation = #vhlo.type_v1<!vhlo.none_v1>,
+  // CHECK-SAME:   block_scaling_config = #vhlo.type_v1<!vhlo.none_v1>,
   // CHECK-SAME:   lhs_batching_dimensions = #vhlo.tensor_v1<dense<0> : tensor<1xi64>>,
   // CHECK-SAME:   lhs_component_count = #vhlo.type_v1<!vhlo.none_v1>,
   // CHECK-SAME:   lhs_contracting_dimensions = #vhlo.tensor_v1<dense<2> : tensor<1xi64>>,
@@ -699,7 +712,8 @@ func.func @default_dot_general(%arg0: tensor<8x8x16xf32>, %arg1: tensor<8x16x8xf
   // CHECK-SAME:   rhs_batching_dimensions = #vhlo.tensor_v1<dense<0> : tensor<1xi64>>,
   // CHECK-SAME:   rhs_component_count = #vhlo.type_v1<!vhlo.none_v1>,
   // CHECK-SAME:   rhs_contracting_dimensions = #vhlo.tensor_v1<dense<1> : tensor<1xi64>>,
-  // CHECK-SAME:   rhs_precision_type = #vhlo.type_v1<!vhlo.none_v1>
+  // CHECK-SAME:   rhs_precision_type = #vhlo.type_v1<!vhlo.none_v1>,
+  // CHECK-SAME:   sparsity_config = #vhlo.type_v1<!vhlo.none_v1>
   // CHECK-SAME: }> : (!vhlo.tensor_v1<8x8x16x!vhlo.f32_v1>, !vhlo.tensor_v1<8x16x8x!vhlo.f32_v1>) -> !vhlo.tensor_v1<8x8x8x!vhlo.f32_v1>
   %0 = "stablehlo.dot_general"(%arg0, %arg1) {
     dot_dimension_numbers = #stablehlo.dot<
@@ -715,9 +729,10 @@ func.func @default_dot_general(%arg0: tensor<8x8x16xf32>, %arg1: tensor<8x16x8xf
 // CHECK-LABEL: "dot_general_algorithm"
 // CHECK-NEXT: (%[[ARG0:.*]]: {{.*}}, %[[ARG1:.*]]: {{.*}})
 func.func @dot_general_algorithm(%arg0: tensor<8x8x16xf32>, %arg1: tensor<8x16x8xf32>) -> tensor<8x8x8xf32> {
-//      CHECK: "vhlo.dot_general_v2"(%[[ARG0]], %[[ARG1]]) <{
+//      CHECK: "vhlo.dot_general_v3"(%[[ARG0]], %[[ARG1]]) <{
 // CHECK-SAME:   accumulation_type = #vhlo.type_v1<!vhlo.f32_v1>,
 // CHECK-SAME:   allow_imprecise_accumulation = #vhlo.bool_v1<false>,
+// CHECK-SAME:   block_scaling_config = #vhlo.type_v1<!vhlo.none_v1>,
 // CHECK-SAME:   lhs_batching_dimensions = #vhlo.tensor_v1<dense<0> : tensor<1xi64>>,
 // CHECK-SAME:   lhs_component_count = #vhlo.integer_v1<1 : i64>,
 // CHECK-SAME:   lhs_contracting_dimensions = #vhlo.tensor_v1<dense<2> : tensor<1xi64>>,
@@ -727,7 +742,8 @@ func.func @dot_general_algorithm(%arg0: tensor<8x8x16xf32>, %arg1: tensor<8x16x8
 // CHECK-SAME:   rhs_batching_dimensions = #vhlo.tensor_v1<dense<0> : tensor<1xi64>>,
 // CHECK-SAME:   rhs_component_count = #vhlo.integer_v1<1 : i64>,
 // CHECK-SAME:   rhs_contracting_dimensions = #vhlo.tensor_v1<dense<1> : tensor<1xi64>>,
-// CHECK-SAME:   rhs_precision_type = #vhlo.type_v1<!vhlo.tf31_v1>
+// CHECK-SAME:   rhs_precision_type = #vhlo.type_v1<!vhlo.tf31_v1>,
+// CHECK-SAME:   sparsity_config = #vhlo.type_v1<!vhlo.none_v1>
 // CHECK-SAME: }> : (!vhlo.tensor_v1<8x8x16x!vhlo.f32_v1>, !vhlo.tensor_v1<8x16x8x!vhlo.f32_v1>) -> !vhlo.tensor_v1<8x8x8x!vhlo.f32_v1>
   %0 = "stablehlo.dot_general"(%arg0, %arg1) {
     dot_dimension_numbers = #stablehlo.dot<
@@ -746,6 +762,84 @@ func.func @dot_general_algorithm(%arg0: tensor<8x8x16xf32>, %arg1: tensor<8x16x8
       allow_imprecise_accumulation = false
     >
   } : (tensor<8x8x16xf32>, tensor<8x16x8xf32>) -> tensor<8x8x8xf32>
+  func.return %0 : tensor<8x8x8xf32>
+}
+
+// CHECK-LABEL: "dot_general_algorithm_f8e4m3fn_x3"
+// CHECK-NEXT: (%[[ARG0:.*]]: {{.*}}, %[[ARG1:.*]]: {{.*}})
+func.func @dot_general_algorithm_f8e4m3fn_x3(%arg0: tensor<8x8x16xbf16>, %arg1: tensor<8x16x8xbf16>) -> tensor<8x8x8xf32> {
+//      CHECK: "vhlo.dot_general_v3"(%[[ARG0]], %[[ARG1]]) <{
+// CHECK-SAME:   accumulation_type = #vhlo.type_v1<!vhlo.f32_v1>,
+// CHECK-SAME:   allow_imprecise_accumulation = #vhlo.bool_v1<false>,
+// CHECK-SAME:   block_scaling_config = #vhlo.type_v1<!vhlo.none_v1>,
+// CHECK-SAME:   lhs_batching_dimensions = #vhlo.tensor_v1<dense<0> : tensor<1xi64>>,
+// CHECK-SAME:   lhs_component_count = #vhlo.integer_v1<1 : i64>,
+// CHECK-SAME:   lhs_contracting_dimensions = #vhlo.tensor_v1<dense<2> : tensor<1xi64>>,
+// CHECK-SAME:   lhs_precision_type = #vhlo.type_v1<!vhlo.f8E4M3FN_v1>,
+// CHECK-SAME:   num_primitive_operations = #vhlo.integer_v1<3 : i64>,
+// CHECK-SAME:   precision_config = #vhlo.array_v1<[#vhlo<precision_v1 DEFAULT>, #vhlo<precision_v1 DEFAULT>]>,
+// CHECK-SAME:   rhs_batching_dimensions = #vhlo.tensor_v1<dense<0> : tensor<1xi64>>,
+// CHECK-SAME:   rhs_component_count = #vhlo.integer_v1<1 : i64>,
+// CHECK-SAME:   rhs_contracting_dimensions = #vhlo.tensor_v1<dense<1> : tensor<1xi64>>,
+// CHECK-SAME:   rhs_precision_type = #vhlo.type_v1<!vhlo.f8E4M3FN_v1>,
+// CHECK-SAME:   sparsity_config = #vhlo.type_v1<!vhlo.none_v1>
+// CHECK-SAME: }> : (!vhlo.tensor_v1<8x8x16x!vhlo.bf16_v1>, !vhlo.tensor_v1<8x16x8x!vhlo.bf16_v1>) -> !vhlo.tensor_v1<8x8x8x!vhlo.f32_v1>
+  %0 = "stablehlo.dot_general"(%arg0, %arg1) {
+    dot_dimension_numbers = #stablehlo.dot<
+      lhs_batching_dimensions = [0],
+      lhs_contracting_dimensions = [2],
+      rhs_batching_dimensions = [0],
+      rhs_contracting_dimensions = [1]
+    >,
+    algorithm = #stablehlo.dot_algorithm<
+      lhs_precision_type = f8E4M3FN,
+      rhs_precision_type = f8E4M3FN,
+      accumulation_type = f32,
+      lhs_component_count = 1,
+      rhs_component_count = 1,
+      num_primitive_operations = 3,
+      allow_imprecise_accumulation = false
+    >
+  } : (tensor<8x8x16xbf16>, tensor<8x16x8xbf16>) -> tensor<8x8x8xf32>
+  func.return %0 : tensor<8x8x8xf32>
+}
+
+// CHECK-LABEL: "dot_general_algorithm_f8e4m3fn_x4"
+// CHECK-NEXT: (%[[ARG0:.*]]: {{.*}}, %[[ARG1:.*]]: {{.*}})
+func.func @dot_general_algorithm_f8e4m3fn_x4(%arg0: tensor<8x8x16xbf16>, %arg1: tensor<8x16x8xbf16>) -> tensor<8x8x8xf32> {
+//      CHECK: "vhlo.dot_general_v3"(%[[ARG0]], %[[ARG1]]) <{
+// CHECK-SAME:   accumulation_type = #vhlo.type_v1<!vhlo.f32_v1>,
+// CHECK-SAME:   allow_imprecise_accumulation = #vhlo.bool_v1<false>,
+// CHECK-SAME:   block_scaling_config = #vhlo.type_v1<!vhlo.none_v1>,
+// CHECK-SAME:   lhs_batching_dimensions = #vhlo.tensor_v1<dense<0> : tensor<1xi64>>,
+// CHECK-SAME:   lhs_component_count = #vhlo.integer_v1<1 : i64>,
+// CHECK-SAME:   lhs_contracting_dimensions = #vhlo.tensor_v1<dense<2> : tensor<1xi64>>,
+// CHECK-SAME:   lhs_precision_type = #vhlo.type_v1<!vhlo.f8E4M3FN_v1>,
+// CHECK-SAME:   num_primitive_operations = #vhlo.integer_v1<4 : i64>,
+// CHECK-SAME:   precision_config = #vhlo.array_v1<[#vhlo<precision_v1 DEFAULT>, #vhlo<precision_v1 DEFAULT>]>,
+// CHECK-SAME:   rhs_batching_dimensions = #vhlo.tensor_v1<dense<0> : tensor<1xi64>>,
+// CHECK-SAME:   rhs_component_count = #vhlo.integer_v1<1 : i64>,
+// CHECK-SAME:   rhs_contracting_dimensions = #vhlo.tensor_v1<dense<1> : tensor<1xi64>>,
+// CHECK-SAME:   rhs_precision_type = #vhlo.type_v1<!vhlo.f8E4M3FN_v1>,
+// CHECK-SAME:   sparsity_config = #vhlo.type_v1<!vhlo.none_v1>
+// CHECK-SAME: }> : (!vhlo.tensor_v1<8x8x16x!vhlo.bf16_v1>, !vhlo.tensor_v1<8x16x8x!vhlo.bf16_v1>) -> !vhlo.tensor_v1<8x8x8x!vhlo.f32_v1>
+  %0 = "stablehlo.dot_general"(%arg0, %arg1) {
+    dot_dimension_numbers = #stablehlo.dot<
+      lhs_batching_dimensions = [0],
+      lhs_contracting_dimensions = [2],
+      rhs_batching_dimensions = [0],
+      rhs_contracting_dimensions = [1]
+    >,
+    algorithm = #stablehlo.dot_algorithm<
+      lhs_precision_type = f8E4M3FN,
+      rhs_precision_type = f8E4M3FN,
+      accumulation_type = f32,
+      lhs_component_count = 1,
+      rhs_component_count = 1,
+      num_primitive_operations = 4,
+      allow_imprecise_accumulation = false
+    >
+  } : (tensor<8x8x16xbf16>, tensor<8x16x8xbf16>) -> tensor<8x8x8xf32>
   func.return %0 : tensor<8x8x8xf32>
 }
 
@@ -1612,9 +1706,10 @@ func.func @op_divide(%arg0: tensor<f32>, %arg1: tensor<f32>) -> tensor<f32> {
 // CHECK-LABEL: "op_dot_general"
 // CHECK-NEXT: (%[[ARG0:.*]]: {{.*}}, %[[ARG1:.*]]: {{.*}})
 func.func @op_dot_general(%arg0: tensor<8x8x16xf32>, %arg1: tensor<8x16x8xf32>) -> tensor<8x8x8xf32> {
-  //      CHECK: "vhlo.dot_general_v2"(%[[ARG0]], %[[ARG1]]) <{
+  //      CHECK: "vhlo.dot_general_v3"(%[[ARG0]], %[[ARG1]]) <{
   // CHECK-SAME:   accumulation_type = #vhlo.type_v1<!vhlo.none_v1>,
   // CHECK-SAME:   allow_imprecise_accumulation = #vhlo.type_v1<!vhlo.none_v1>,
+  // CHECK-SAME:   block_scaling_config = #vhlo.type_v1<!vhlo.none_v1>,
   // CHECK-SAME:   lhs_batching_dimensions = #vhlo.tensor_v1<dense<0> : tensor<1xi64>>,
   // CHECK-SAME:   lhs_component_count = #vhlo.type_v1<!vhlo.none_v1>,
   // CHECK-SAME:   lhs_contracting_dimensions = #vhlo.tensor_v1<dense<2> : tensor<1xi64>>,
@@ -1624,7 +1719,8 @@ func.func @op_dot_general(%arg0: tensor<8x8x16xf32>, %arg1: tensor<8x16x8xf32>) 
   // CHECK-SAME:   rhs_batching_dimensions = #vhlo.tensor_v1<dense<0> : tensor<1xi64>>,
   // CHECK-SAME:   rhs_component_count = #vhlo.type_v1<!vhlo.none_v1>,
   // CHECK-SAME:   rhs_contracting_dimensions = #vhlo.tensor_v1<dense<1> : tensor<1xi64>>,
-  // CHECK-SAME:   rhs_precision_type = #vhlo.type_v1<!vhlo.none_v1>
+  // CHECK-SAME:   rhs_precision_type = #vhlo.type_v1<!vhlo.none_v1>,
+  // CHECK-SAME:   sparsity_config = #vhlo.type_v1<!vhlo.none_v1>
   // CHECK-SAME: }> : (!vhlo.tensor_v1<8x8x16x!vhlo.f32_v1>, !vhlo.tensor_v1<8x16x8x!vhlo.f32_v1>) -> !vhlo.tensor_v1<8x8x8x!vhlo.f32_v1>
   %0 = "stablehlo.dot_general"(%arg0, %arg1) {
     dot_dimension_numbers = #stablehlo.dot<
@@ -1636,6 +1732,37 @@ func.func @op_dot_general(%arg0: tensor<8x8x16xf32>, %arg1: tensor<8x16x8xf32>) 
     precision_config = [#stablehlo<precision HIGHEST>, #stablehlo<precision HIGHEST>]
   } : (tensor<8x8x16xf32>, tensor<8x16x8xf32>) -> tensor<8x8x8xf32>
   func.return %0 : tensor<8x8x8xf32>
+}
+
+// CHECK-LABEL: "op_dot_general_block_scaling_and_sparsity"
+// CHECK-NEXT: (%[[ARG0:.*]]: {{.*}}, %[[ARG1:.*]]: {{.*}}, %[[SCALE:.*]]: {{.*}}, %[[INDICES:.*]]: {{.*}})
+func.func @op_dot_general_block_scaling_and_sparsity(%arg0: tensor<2x64x64xbf16>, %arg1: tensor<2x256x64xbf16>, %scale: tensor<2x64x2xf8E8M0FNU>, %indices: tensor<2x64x16xi8>) -> tensor<2x64x64xbf16> {
+  //      CHECK: "vhlo.dot_general_v3"(%[[ARG0]], %[[ARG1]], %[[SCALE]], %[[INDICES]]) <{
+  // CHECK-SAME:   block_scaling_config = #vhlo.dict_v1<{#vhlo.string_v1<"lhs"> = #vhlo.dict_v1<{#vhlo.string_v1<"scale_idx"> = #vhlo.integer_v1<2 : i64>, #vhlo.string_v1<"steps"> = #vhlo.array_v1<[#vhlo.integer_v1<1 : i64>, #vhlo.integer_v1<1 : i64>, #vhlo.integer_v1<16 : i64>]>, #vhlo.string_v1<"strides"> = #vhlo.array_v1<[#vhlo.integer_v1<1 : i64>, #vhlo.integer_v1<1 : i64>, #vhlo.integer_v1<32 : i64>]>}>}>,
+  // CHECK-SAME:   sparsity_config = #vhlo.dict_v1<{#vhlo.string_v1<"lhs"> = #vhlo.dict_v1<{#vhlo.string_v1<"block_size"> = #vhlo.integer_v1<4 : i64>, #vhlo.string_v1<"dimension"> = #vhlo.integer_v1<2 : i64>, #vhlo.string_v1<"idx"> = #vhlo.integer_v1<3 : i64>, #vhlo.string_v1<"num_non_zero"> = #vhlo.integer_v1<1 : i64>, #vhlo.string_v1<"stride"> = #vhlo.integer_v1<1 : i64>}>}>
+  // CHECK-SAME: }>
+  %0 = "stablehlo.dot_general"(%arg0, %arg1, %scale, %indices) {
+    dot_dimension_numbers = #stablehlo.dot<
+      lhs_batching_dimensions = [0],
+      lhs_contracting_dimensions = [2],
+      rhs_batching_dimensions = [0],
+      rhs_contracting_dimensions = [1]
+    >,
+    block_scaling_config = #stablehlo.block_scaling_config<lhs = <scale_idx = 2, strides = [1, 1, 32], steps = [1, 1, 16]>>,
+    sparsity_config = #stablehlo.sparsity_config<lhs = <num_non_zero = 1, block_size = 4, dimension = 2, stride = 1, idx = 3>>
+  } : (tensor<2x64x64xbf16>, tensor<2x256x64xbf16>, tensor<2x64x2xf8E8M0FNU>, tensor<2x64x16xi8>) -> tensor<2x64x64xbf16>
+  func.return %0 : tensor<2x64x64xbf16>
+}
+
+// CHECK-LABEL: "op_dot_general_block_sizes"
+func.func @op_dot_general_block_sizes(%arg0: tensor<8x96xf32>, %arg1: tensor<96x8xf32>, %scale: tensor<8x4xf32>) -> tensor<8x8xf32> {
+  //      CHECK: "vhlo.dot_general_v3"
+  // CHECK-SAME:   block_scaling_config = #vhlo.dict_v1<{#vhlo.string_v1<"lhs"> = #vhlo.dict_v1<{#vhlo.string_v1<"block_sizes"> = #vhlo.array_v1<[#vhlo.integer_v1<1 : i64>, #vhlo.integer_v1<32 : i64>]>, #vhlo.string_v1<"scale_idx"> = #vhlo.integer_v1<2 : i64>}>}>
+  %0 = "stablehlo.dot_general"(%arg0, %arg1, %scale) {
+    dot_dimension_numbers = #stablehlo.dot<lhs_contracting_dimensions = [1], rhs_contracting_dimensions = [0]>,
+    block_scaling_config = #stablehlo.block_scaling_config<lhs = <scale_idx = 2, block_sizes = [1, 32]>>
+  } : (tensor<8x96xf32>, tensor<96x8xf32>, tensor<8x4xf32>) -> tensor<8x8xf32>
+  func.return %0 : tensor<8x8xf32>
 }
 
 // CHECK-LABEL: "op_dot"
@@ -1826,6 +1953,14 @@ func.func @op_exponential(%arg0: tensor<f32>) -> tensor<f32> {
   func.return %0 : tensor<f32>
 }
 
+// CHECK-LABEL: "op_exp2"
+// CHECK-NEXT: (%[[ARG0:.*]]: {{.*}})
+func.func @op_exp2(%arg0: tensor<f32>) -> tensor<f32> {
+  // CHECK: "vhlo.exp2_v1"(%[[ARG0]]) <{result_accuracy = #vhlo.result_accuracy_v1<atol = 0.000000e+00, rtol = 0.000000e+00, ulps = 0, mode = #vhlo<result_accuracy_mode_v1 DEFAULT>>}> : (!vhlo.tensor_v1<!vhlo.f32_v1>) -> !vhlo.tensor_v1<!vhlo.f32_v1>
+  %0 = "stablehlo.exp2"(%arg0) : (tensor<f32>) -> tensor<f32>
+  func.return %0 : tensor<f32>
+}
+
 // CHECK-LABEL: "op_fft"
 // CHECK-NEXT: (%[[ARG0:.*]]: {{.*}})
 func.func @op_fft(%arg0: tensor<16xcomplex<f32>>) -> tensor<16xcomplex<f32>> {
@@ -1845,6 +1980,14 @@ func.func @op_fft(%arg0: tensor<16xcomplex<f32>>) -> tensor<16xcomplex<f32>> {
 func.func @op_floor(%arg0: tensor<f32>) -> tensor<f32> {
   // CHECK: "vhlo.floor_v1"(%[[ARG0]]) : (!vhlo.tensor_v1<!vhlo.f32_v1>) -> !vhlo.tensor_v1<!vhlo.f32_v1>
   %0 = "stablehlo.floor"(%arg0) : (tensor<f32>) -> tensor<f32>
+  func.return %0 : tensor<f32>
+}
+
+// CHECK-LABEL: "op_fma"
+// CHECK-NEXT: (%[[ARG0:.*]]: {{.*}}, %[[ARG1:.*]]: {{.*}}, %[[ARG2:.*]]: {{.*}})
+func.func @op_fma(%arg0: tensor<f32>, %arg1: tensor<f32>, %arg2: tensor<f32>) -> tensor<f32> {
+  // CHECK: "vhlo.fma_v1"(%[[ARG0]], %[[ARG1]], %[[ARG2]]) : (!vhlo.tensor_v1<!vhlo.f32_v1>, !vhlo.tensor_v1<!vhlo.f32_v1>, !vhlo.tensor_v1<!vhlo.f32_v1>) -> !vhlo.tensor_v1<!vhlo.f32_v1>
+  %0 = "stablehlo.fma"(%arg0, %arg1, %arg2) : (tensor<f32>, tensor<f32>, tensor<f32>) -> tensor<f32>
   func.return %0 : tensor<f32>
 }
 
@@ -2003,6 +2146,14 @@ func.func @op_is_finite(%arg0: tensor<f32>) -> tensor<i1> {
 func.func @op_log(%arg0: tensor<f32>) -> tensor<f32> {
   // CHECK: "vhlo.log_v2"(%[[ARG0]]) <{result_accuracy = #vhlo.result_accuracy_v1<atol = 0.000000e+00, rtol = 0.000000e+00, ulps = 0, mode = #vhlo<result_accuracy_mode_v1 DEFAULT>>}> : (!vhlo.tensor_v1<!vhlo.f32_v1>) -> !vhlo.tensor_v1<!vhlo.f32_v1>
   %0 = "stablehlo.log"(%arg0) : (tensor<f32>) -> tensor<f32>
+  func.return %0 : tensor<f32>
+}
+
+// CHECK-LABEL: "op_log2"
+// CHECK-NEXT: (%[[ARG0:.*]]: {{.*}})
+func.func @op_log2(%arg0: tensor<f32>) -> tensor<f32> {
+  // CHECK: "vhlo.log2_v1"(%[[ARG0]]) <{result_accuracy = #vhlo.result_accuracy_v1<atol = 0.000000e+00, rtol = 0.000000e+00, ulps = 0, mode = #vhlo<result_accuracy_mode_v1 DEFAULT>>}> : (!vhlo.tensor_v1<!vhlo.f32_v1>) -> !vhlo.tensor_v1<!vhlo.f32_v1>
+  %0 = "stablehlo.log2"(%arg0) : (tensor<f32>) -> tensor<f32>
   func.return %0 : tensor<f32>
 }
 
@@ -3011,6 +3162,14 @@ func.func @type_f8E5M2FNUZ(%arg0: tensor<f8E5M2FNUZ>, %arg1: tensor<f8E5M2FNUZ>)
   func.return %0 : tensor<f8E5M2FNUZ>
 }
 
+// CHECK-LABEL: "type_f8E5M3FNU"
+// CHECK-NEXT: (%[[ARG0:.*]]: {{.*}}, %[[ARG1:.*]]: {{.*}})
+func.func @type_f8E5M3FNU(%arg0: tensor<f8E5M3FNU>, %arg1: tensor<f8E5M3FNU>) -> tensor<f8E5M3FNU> {
+  // CHECK: "vhlo.add_v1"(%[[ARG0]], %[[ARG1]]) : (!vhlo.tensor_v1<!vhlo.f8E5M3FNU_v1>, !vhlo.tensor_v1<!vhlo.f8E5M3FNU_v1>) -> !vhlo.tensor_v1<!vhlo.f8E5M3FNU_v1>
+  %0 = "stablehlo.add"(%arg0, %arg1) : (tensor<f8E5M3FNU>, tensor<f8E5M3FNU>) -> tensor<f8E5M3FNU>
+  func.return %0 : tensor<f8E5M3FNU>
+}
+
 // CHECK-LABEL: "type_f8E8M0FNU"
 // CHECK-NEXT: (%[[ARG0:.*]]: {{.*}}, %[[ARG1:.*]]: {{.*}})
 func.func @type_f8E8M0FNU(%arg0: tensor<f8E8M0FNU>, %arg1: tensor<f8E8M0FNU>) -> tensor<f8E8M0FNU> {
@@ -3343,6 +3502,59 @@ func.func @op_async_done(%arg0: tensor<4x4xf32>) -> tensor<4x4xf32> {
   %1 = "stablehlo.async_done"(%0) : (!stablehlo.future<tensor<4x4xf32>>) -> tensor<4x4xf32>
   func.return %1: tensor<4x4xf32>
 }
+
+// CHECK-LABEL: "complex_roundtrip_operand_result_f16"
+// CHECK: "vhlo.convert_v1"(%[[ARG0:.*]]) : (!vhlo.tensor_v1<4x!vhlo.f16_v1>) -> !vhlo.tensor_v1<4x!vhlo.complex_v1<!vhlo.f16_v1>>
+func.func @complex_roundtrip_operand_result_f16(%arg0: tensor<4xf16>) -> tensor<4xcomplex<f16>> {
+  %0 = "stablehlo.convert"(%arg0) : (tensor<4xf16>) -> tensor<4xcomplex<f16>>
+  func.return %0 : tensor<4xcomplex<f16>>
+}
+
+// CHECK-LABEL: "complex_roundtrip_tensor_element_f16"
+// CHECK: "vhlo.add_v1"(%[[ARG0:.*]], %[[ARG1:.*]]) : (!vhlo.tensor_v1<4x!vhlo.complex_v1<!vhlo.f16_v1>>, !vhlo.tensor_v1<4x!vhlo.complex_v1<!vhlo.f16_v1>>) -> !vhlo.tensor_v1<4x!vhlo.complex_v1<!vhlo.f16_v1>>
+func.func @complex_roundtrip_tensor_element_f16(%arg0: tensor<4xcomplex<f16>>, %arg1: tensor<4xcomplex<f16>>) -> tensor<4xcomplex<f16>> {
+  %0 = "stablehlo.add"(%arg0, %arg1) : (tensor<4xcomplex<f16>>, tensor<4xcomplex<f16>>) -> tensor<4xcomplex<f16>>
+  func.return %0 : tensor<4xcomplex<f16>>
+}
+
+// CHECK-LABEL: "complex_roundtrip_tensor_element_bf16"
+// CHECK: "vhlo.multiply_v1"(%[[ARG0:.*]], %[[ARG1:.*]]) : (!vhlo.tensor_v1<4x!vhlo.complex_v1<!vhlo.bf16_v1>>, !vhlo.tensor_v1<4x!vhlo.complex_v1<!vhlo.bf16_v1>>) -> !vhlo.tensor_v1<4x!vhlo.complex_v1<!vhlo.bf16_v1>>
+func.func @complex_roundtrip_tensor_element_bf16(%arg0: tensor<4xcomplex<bf16>>, %arg1: tensor<4xcomplex<bf16>>) -> tensor<4xcomplex<bf16>> {
+  %0 = "stablehlo.multiply"(%arg0, %arg1) : (tensor<4xcomplex<bf16>>, tensor<4xcomplex<bf16>>) -> tensor<4xcomplex<bf16>>
+  func.return %0 : tensor<4xcomplex<bf16>>
+}
+
+// CHECK-LABEL: "complex_roundtrip_tuple_element_f16"
+// CHECK: "vhlo.custom_call_v2"(%[[ARG0:.*]]) <{{.*}}> : (!vhlo.tensor_v1<2x!vhlo.f16_v1>) -> !vhlo.tuple_v1<!vhlo.tensor_v1<2x!vhlo.complex_v1<!vhlo.f16_v1>>>
+func.func @complex_roundtrip_tuple_element_f16(%arg0: tensor<2xf16>) -> tuple<tensor<2xcomplex<f16>>> {
+  %0 = "stablehlo.custom_call"(%arg0) { call_target_name = "foo" } : (tensor<2xf16>) -> tuple<tensor<2xcomplex<f16>>>
+  func.return %0 : tuple<tensor<2xcomplex<f16>>>
+}
+
+// CHECK: function_type = #vhlo.type_v1<!vhlo.func_v1<(!vhlo.tensor_v1<2x!vhlo.complex_v1<!vhlo.f16_v1>>) -> !vhlo.tensor_v1<2x!vhlo.complex_v1<!vhlo.f16_v1>>>>
+// CHECK-LABEL: "complex_roundtrip_func_signature_f16"
+func.func private @complex_roundtrip_func_signature_f16(tensor<2xcomplex<f16>>) -> tensor<2xcomplex<f16>>
+
+// CHECK-LABEL: "complex_roundtrip_type_attr_f16"
+// CHECK: {stablehlo.attr = #vhlo.type_v1<!vhlo.complex_v1<!vhlo.f16_v1>>}
+func.func @complex_roundtrip_type_attr_f16() attributes { stablehlo.attr = complex<f16> } {
+  return
+}
+
+// CHECK: function_type = #vhlo.type_v1<!vhlo.func_v1<(()) -> !vhlo.future_v1<!vhlo.tensor_v1<2x!vhlo.complex_v1<!vhlo.f16_v1>>>>>
+// CHECK-LABEL: "complex_roundtrip_future_element_f16"
+func.func private @complex_roundtrip_future_element_f16() -> !stablehlo.future<tensor<2xcomplex<f16>>>
+
+// CHECK-LABEL: "complex_roundtrip_buffer_element_f16"
+// CHECK: "vhlo.return_v1"(%[[ARG0:.*]]) : (!vhlo.buffer_v1<4x!vhlo.complex_v1<!vhlo.f16_v1>>) -> ()
+func.func @complex_roundtrip_buffer_element_f16(%arg0: memref<4xcomplex<f16>>) -> memref<4xcomplex<f16>> {
+  func.return %arg0 : memref<4xcomplex<f16>>
+}
+
+// CHECK: function_type = #vhlo.type_v1<!vhlo.func_v1<(!vhlo.unranked_tensor_v1<!vhlo.complex_v1<!vhlo.f16_v1>>) -> !vhlo.unranked_tensor_v1<!vhlo.complex_v1<!vhlo.f16_v1>>>>
+// CHECK-LABEL: "complex_roundtrip_unranked_element_f16"
+func.func private @complex_roundtrip_unranked_element_f16(tensor<*xcomplex<f16>>) -> tensor<*xcomplex<f16>>
+
 
 // ============ DEPENDENCIES  ============
 

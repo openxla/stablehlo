@@ -752,7 +752,7 @@ module @refine_call_multiple_with_different_number_dimension_arguments {
     %2 = call @refine_call_callee(%arg0_different_i32, %1) : (tensor<i32>, tensor<?xf32>) -> tensor<?xf32>
     return %2 : tensor<?xf32>
   }
-  // expected-error@+1{{'func.func' op refined with incompatible refinement keys}}
+  // expected-error@+1 @times(2) {{'func.func' op refined with incompatible refinement keys}}
   func.func @refine_call_callee(%arg0: tensor<i32>, %arg1: tensor<?xf32>) -> tensor<?xf32> {
     return %arg1 : tensor<?xf32>
   }
@@ -770,7 +770,7 @@ module @refine_call_multiple_different_dimension_arguments {
     %2 = call @refine_call_callee(%arg0_different, %1) : (tensor<i32>, tensor<?xf32>) -> tensor<?xf32>
     return %2 : tensor<?xf32>
   }
-  // expected-error@+1{{'func.func' op refined with incompatible refinement keys}}
+  // expected-error@+1 @times(2) {{'func.func' op refined with incompatible refinement keys}}
   func.func @refine_call_callee(%arg0: tensor<i32>, %arg1: tensor<?xf32>) -> tensor<?xf32> {
     return %arg1 : tensor<?xf32>
   }
@@ -789,7 +789,7 @@ module @refine_call_multiple_different_non_dimension_arguments {
     %4 = call @refine_call_callee(%arg0_new, %3) : (tensor<i32>, tensor<?xf32>) -> tensor<?xf32>
     return %4 : tensor<?xf32>
   }
-  // expected-error@+1{{'func.func' op refined with incompatible refinement keys}}
+  // expected-error@+1 @times(2) {{'func.func' op refined with incompatible refinement keys}}
   func.func @refine_call_callee(%arg0: tensor<i32>, %arg1: tensor<?xf32>) -> tensor<?xf32> {
     return %arg1 : tensor<?xf32>
   }
@@ -907,19 +907,14 @@ module @refine_call_side_effecting_constant_callee {
   func.func public @main() -> tensor<?xi32> {
     // CHECK: %[[SHAPE:.*]] = stablehlo.constant dense<4> : tensor<1xi64>
     // CHECK-NEXT: %[[CALL_RESULT:.*]] = call @callee()
-    // CHECK-SAME: {arg_attrs = [], no_inline, probe.marker = "keep",
-    // CHECK-SAME: res_attrs = [{probe.result = "keep"}]}
+    // CHECK-SAME: <arg_attrs = [], res_attrs = [{probe.result = "keep"}], no_inline>
+    // CHECK-SAME: {probe.marker = "keep"}
     // CHECK-SAME: : () -> tensor<1xi64>
     // CHECK-NEXT: %[[RESULT:.*]] = stablehlo.dynamic_iota %[[SHAPE]], dim = 0
     // CHECK-SAME: -> tensor<4xi32>
     // CHECK: return %[[RESULT]] : tensor<4xi32>
     %0 = stablehlo.constant dense<4> : tensor<i64>
-    %1 = call @callee(%0) {
-      arg_attrs = [{probe.argument = "drop"}],
-      no_inline,
-      probe.marker = "keep",
-      res_attrs = [{probe.result = "keep"}]
-    } : (tensor<i64>) -> tensor<1xi64>
+    %1 = call @callee(%0) <arg_attrs = [{probe.argument = "drop"}], no_inline, res_attrs = [{probe.result = "keep"}]> {probe.marker = "keep"} : (tensor<i64>) -> tensor<1xi64>
     %2 = stablehlo.dynamic_iota %1, dim = 0 : (tensor<1xi64>) -> tensor<?xi32>
     return %2 : tensor<?xi32>
   }
@@ -1119,6 +1114,18 @@ func.func @refine_dot_general(%arg0: tensor<2x3x4xf32>, %arg1: tensor<2x3x5xf32>
     >
   } : (tensor<2x3x4xf32>, tensor<2x3x5xf32>) -> tensor<?x?x?xf32>
   func.return %0 : tensor<?x?x?xf32>
+}
+
+// -----
+
+// The compressed lhs contracting size (2) expands to 8 under 1:4 sparsity.
+// CHECK-LABEL: @refine_dot_general_sparse
+func.func @refine_dot_general_sparse(%arg0: tensor<3x2xf32>, %arg1: tensor<8x5xf32>, %arg2: tensor<3x2xi16>) -> tensor<?x?xf32> {
+  // CHECK: stablehlo.dot_general{{.*}} -> tensor<3x5xf32>
+  %0 = stablehlo.dot_general %arg0, %arg1, [%arg2], contracting_dims = [1] x [0] {
+    sparsity_config = #stablehlo.sparsity_config<lhs = <num_non_zero = 1, block_size = 4, dimension = 1, stride = 1, idx = 2>>
+  } : (tensor<3x2xf32>, tensor<8x5xf32>, tensor<3x2xi16>) -> tensor<?x?xf32>
+  func.return %0 : tensor<?x?xf32>
 }
 
 // -----

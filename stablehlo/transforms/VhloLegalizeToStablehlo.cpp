@@ -17,10 +17,9 @@ limitations under the License.
 #include <type_traits>
 #include <utility>
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
-#include "llvm/ADT/StringSet.h"
-#include "llvm/Support/AllocatorBase.h"
 #include "llvm/Support/Casting.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -412,7 +411,7 @@ Attribute convertCustomCallCalledComputations(
 }
 
 FailureOr<Attribute> convertDotAlgorithm(
-    vhlo::DotGeneralOpV2 vhloOp, const vhlo::VhloTypeConverter* typeConverter) {
+    vhlo::DotGeneralOpV3 vhloOp, const vhlo::VhloTypeConverter* typeConverter) {
   Type lhsPrecisionType, rhsPrecisionType, accumulationType;
   if (isNoneType(vhloOp.getLhsComponentCount())) {
     // All must be nonetype
@@ -449,7 +448,7 @@ FailureOr<Attribute> convertDotAlgorithm(
 }
 
 Attribute convertDotDimensionNumbers(
-    vhlo::DotGeneralOpV2 vhloOp, const vhlo::VhloTypeConverter* typeConverter) {
+    vhlo::DotGeneralOpV3 vhloOp, const vhlo::VhloTypeConverter* typeConverter) {
   SmallVector<int64_t> stablehloLhsBatchingDimensions,
       stablehloRhsBatchingDimensions, stablehloLhsContractingDimensions,
       stablehloRhsContractingDimensions;
@@ -466,11 +465,6 @@ Attribute convertDotDimensionNumbers(
       vhloOp.getContext(), stablehloLhsBatchingDimensions,
       stablehloRhsBatchingDimensions, stablehloLhsContractingDimensions,
       stablehloRhsContractingDimensions);
-}
-
-Attribute convertFuncCallee(Attribute vhloAttr,
-                            const vhlo::VhloTypeConverter* typeConverter) {
-  return convertSymbol(vhloAttr, typeConverter);
 }
 
 template <typename OpType>
@@ -525,19 +519,23 @@ Attribute convertScatterDimensionNumbers(
 
 #undef RETURN_CONVERTED_ENUM_ATTR
 
-template <typename... StringTy>
-void eraseAttrs(SmallVector<NamedAttribute>& attrs, StringTy... names) {
-  StringSet<llvm::MallocAllocator> nameSet({names...});
+void eraseAttrsImpl(SmallVectorImpl<NamedAttribute>& attrs,
+                    ArrayRef<StringRef> names) {
   llvm::erase_if(attrs, [&](NamedAttribute attr) {
-    return nameSet.contains(attr.getName());
+    return llvm::is_contained(names, attr.getName().getValue());
   });
+}
+
+template <typename... StringTy>
+void eraseAttrs(SmallVectorImpl<NamedAttribute>& attrs, StringTy... names) {
+  eraseAttrsImpl(attrs, {names...});
 }
 
 template <typename VhloOpTy>
 LogicalResult implodeSpecial(const OpConversionPattern<VhloOpTy>& pattern,
                              VhloOpTy vhloOp,
-                             SmallVector<NamedAttribute>& vhloAttrs,
-                             SmallVector<NamedAttribute>& stablehloAttrs) {
+                             SmallVectorImpl<NamedAttribute>& vhloAttrs,
+                             SmallVectorImpl<NamedAttribute>& stablehloAttrs) {
   auto typeConverter =
       pattern.template getTypeConverter<vhlo::VhloTypeConverter>();
   if constexpr (std::is_same<VhloOpTy, vhlo::ConvolutionOpV1>::value ||
@@ -553,7 +551,7 @@ LogicalResult implodeSpecial(const OpConversionPattern<VhloOpTy>& pattern,
                "output_batch_dimension", "output_feature_dimension",
                "output_spatial_dimensions");
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::DotGeneralOpV2>::value) {
+  if constexpr (std::is_same<VhloOpTy, vhlo::DotGeneralOpV3>::value) {
     // Dot Dimension Numbers
     auto stablehloDotDimAttr =
         convertDotDimensionNumbers(vhloOp, typeConverter);
@@ -575,6 +573,57 @@ LogicalResult implodeSpecial(const OpConversionPattern<VhloOpTy>& pattern,
                "accumulation_type", "lhs_component_count",
                "rhs_component_count", "num_primitive_operations",
                "allow_imprecise_accumulation");
+    auto getInt = [](DictionaryAttr d, StringRef k) -> std::optional<int64_t> {
+      if (auto a = d.getAs<IntegerAttr>(k)) return a.getInt();
+      return std::nullopt;
+    };
+    auto getInts = [](DictionaryAttr d, StringRef k) -> SmallVector<int64_t> {
+      SmallVector<int64_t> out;
+      if (auto arr = d.getAs<ArrayAttr>(k)) {
+        for (Attribute el : arr) out.push_back(cast<IntegerAttr>(el).getInt());
+      }
+      return out;
+    };
+    Attribute bsVal = vhloOp.getBlockScalingConfigAttr();
+    if (!isNoneType(bsVal)) {
+      DictionaryAttr dict = dyn_cast_or_null<DictionaryAttr>(
+          convertGeneric(bsVal, typeConverter));
+      if (!dict) return failure();
+      auto parseSide =
+          [&](StringRef side) -> stablehlo::TensorBlockScalingConfigAttr {
+        auto s = dict.getAs<DictionaryAttr>(side);
+        if (!s) return {};
+        return stablehlo::TensorBlockScalingConfigAttr::get(
+            pattern.getContext(), getInt(s, "scale_idx").value_or(0),
+            getInt(s, "zero_idx"), getInts(s, "strides"), getInts(s, "steps"),
+            getInts(s, "block_sizes"));
+      };
+      stablehloAttrs.emplace_back(
+          StringAttr::get(pattern.getContext(), "block_scaling_config"),
+          stablehlo::BlockScalingConfigAttr::get(
+              pattern.getContext(), parseSide("lhs"), parseSide("rhs")));
+    }
+    Attribute spVal = vhloOp.getSparsityConfigAttr();
+    if (!isNoneType(spVal)) {
+      DictionaryAttr dict = dyn_cast_or_null<DictionaryAttr>(
+          convertGeneric(spVal, typeConverter));
+      if (!dict) return failure();
+      auto parseSide =
+          [&](StringRef side) -> stablehlo::TensorSparsityConfigAttr {
+        auto s = dict.getAs<DictionaryAttr>(side);
+        if (!s) return {};
+        return stablehlo::TensorSparsityConfigAttr::get(
+            pattern.getContext(), getInt(s, "num_non_zero").value_or(0),
+            getInt(s, "block_size").value_or(0),
+            getInt(s, "dimension").value_or(0), getInt(s, "stride").value_or(0),
+            getInt(s, "idx").value_or(0));
+      };
+      stablehloAttrs.emplace_back(
+          StringAttr::get(pattern.getContext(), "sparsity_config"),
+          stablehlo::SparsityConfigAttr::get(
+              pattern.getContext(), parseSide("lhs"), parseSide("rhs")));
+    }
+    eraseAttrs(vhloAttrs, "block_scaling_config", "sparsity_config");
   }
   if constexpr (std::is_same<VhloOpTy, vhlo::DynamicGatherOpV2>::value ||
                 std::is_same<VhloOpTy, vhlo::GatherOpV2>::value) {
@@ -609,14 +658,15 @@ LogicalResult implodeSpecial(const OpConversionPattern<VhloOpTy>& pattern,
 }
 
 template <typename T, typename DenseArrayAttr>
-SpecialResult convertDenseArray(const vhlo::VhloTypeConverter* typeConverter,
-                                StringAttr vhloName, Attribute vhloAttr,
-                                SmallVector<NamedAttribute>& stablehloAttrs) {
+SpecialResult convertDenseArray(
+    const ConversionPattern& pattern, StringAttr vhloName, Attribute vhloAttr,
+    SmallVectorImpl<NamedAttribute>& stablehloAttrs) {
   auto tensorAttr = dyn_cast<vhlo::TensorV1Attr>(vhloAttr);
   if (!tensorAttr) return specialFailure();
 
   auto type = dyn_cast<RankedTensorType>(
-      typeConverter->convertType(tensorAttr.getType()));
+      pattern.getTypeConverter<vhlo::VhloTypeConverter>()->convertType(
+          tensorAttr.getType()));
   if (!type) return specialFailure();
 
   auto elems = DenseElementsAttr::getFromRawBuffer(
@@ -628,184 +678,144 @@ SpecialResult convertDenseArray(const vhlo::VhloTypeConverter* typeConverter,
   return specialSuccess();
 }
 
-SpecialResult convertDenseBoolArray(
-    const vhlo::VhloTypeConverter* typeConverter, StringAttr vhloName,
-    Attribute vhloAttr, SmallVector<NamedAttribute>& stablehloAttrs) {
-  return convertDenseArray<bool, DenseBoolArrayAttr>(typeConverter, vhloName,
-                                                     vhloAttr, stablehloAttrs);
+SpecialResult convertDenseI64Array(
+    const ConversionPattern& pattern, StringAttr vhloName, Attribute vhloAttr,
+    SmallVectorImpl<NamedAttribute>& stablehloAttrs) {
+  return convertDenseArray<int64_t, DenseI64ArrayAttr>(
+      pattern, vhloName, vhloAttr, stablehloAttrs);
 }
 
-SpecialResult convertDenseI64Array(
-    const vhlo::VhloTypeConverter* typeConverter, StringAttr vhloName,
-    Attribute vhloAttr, SmallVector<NamedAttribute>& stablehloAttrs) {
-  return convertDenseArray<int64_t, DenseI64ArrayAttr>(
-      typeConverter, vhloName, vhloAttr, stablehloAttrs);
+SpecialResult emplaceSpecialAttr(
+    StringAttr stablehloName, Attribute stablehloAttr,
+    SmallVectorImpl<NamedAttribute>& stablehloAttrs) {
+  if (!stablehloAttr) return specialFailure();
+  stablehloAttrs.emplace_back(stablehloName, stablehloAttr);
+  return specialSuccess();
 }
+
+using SpecialConverter = SpecialResult (*)(
+    const ConversionPattern& pattern, StringAttr vhloName, Attribute vhloAttr,
+    SmallVectorImpl<NamedAttribute>& stablehloAttrs);
 
 template <typename VhloOpTy>
-SpecialResult convertSpecial(const OpConversionPattern<VhloOpTy>& pattern,
-                             StringAttr vhloName, Attribute vhloAttr,
-                             SmallVector<NamedAttribute>& stablehloAttrs) {
-  StringAttr stablehloName = vhloName;
-  Attribute stablehloAttr;
-  auto typeConverter =
-      pattern.template getTypeConverter<vhlo::VhloTypeConverter>();
-
-  if constexpr (std::is_same<VhloOpTy, vhlo::AllGatherOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::AllReduceOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::AllToAllOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::CollectivePermuteOpV1>::value ||
-                std::is_same<VhloOpTy, vhlo::ReduceScatterOpV1>::value) {
-    if (vhloName == "channel_id") {
-      stablehloName = StringAttr::get(pattern.getContext(), "channel_handle");
-      stablehloAttr = convertChannelId(vhloAttr, typeConverter);
-      if (!stablehloAttr) return specialFailure();
-    }
-    if (vhloName == "use_global_device_ids") {
+auto convertSpecial(const ConversionPattern& pattern, StringAttr vhloName,
+                    Attribute vhloAttr,
+                    SmallVectorImpl<NamedAttribute>& stablehloAttrs) {
+  if constexpr (llvm::is_one_of<
+                    VhloOpTy, vhlo::AllGatherOpV2, vhlo::AllReduceOpV2,
+                    vhlo::AllToAllOpV2, vhlo::CollectiveBroadcastOpV2,
+                    vhlo::CollectivePermuteOpV1, vhlo::CollectiveReduceOpV1,
+                    vhlo::ReduceScatterOpV1>::value) {
+    if (vhloName == "channel_id")
+      return emplaceSpecialAttr(
+          StringAttr::get(pattern.getContext(), "channel_handle"),
+          convertChannelId(vhloAttr,
+                           pattern.getTypeConverter<vhlo::VhloTypeConverter>()),
+          stablehloAttrs);
+    if (vhloName == "use_global_device_ids" || vhloName == "has_dynamic_root") {
       auto vhloBooleanAttr = dyn_cast<vhlo::BooleanV1Attr>(vhloAttr);
       if (!vhloBooleanAttr) return specialFailure();
-      if (!vhloBooleanAttr.getValue()) return specialSuccess();
-      stablehloAttr = UnitAttr::get(pattern.getContext());
+      if (vhloBooleanAttr.getValue())
+        stablehloAttrs.emplace_back(vhloName,
+                                    UnitAttr::get(pattern.getContext()));
+      return specialSuccess();
     }
-  }
-  if constexpr (std::is_same<VhloOpTy, vhlo::CollectiveBroadcastOpV2>::value) {
-    if (vhloName == "channel_id") {
-      stablehloName = StringAttr::get(pattern.getContext(), "channel_handle");
-      stablehloAttr = convertChannelId(vhloAttr, typeConverter);
-      if (!stablehloAttr) return specialFailure();
-    }
-    if (vhloName == "has_dynamic_root") {
-      auto vhloBooleanAttr = dyn_cast<vhlo::BooleanV1Attr>(vhloAttr);
-      if (!vhloBooleanAttr) return specialFailure();
-      if (!vhloBooleanAttr.getValue()) return specialSuccess();
-      stablehloAttr = UnitAttr::get(pattern.getContext());
-    }
-  }
-  if constexpr (std::is_same<VhloOpTy, vhlo::CollectiveReduceOpV1>::value) {
-    if (vhloName == "channel_id") {
-      stablehloName = StringAttr::get(pattern.getContext(), "channel_handle");
-      stablehloAttr = convertChannelId(vhloAttr, typeConverter);
-      if (!stablehloAttr) return specialFailure();
-    }
-    if (vhloName == "use_global_device_ids") {
-      auto vhloBooleanAttr = dyn_cast<vhlo::BooleanV1Attr>(vhloAttr);
-      if (!vhloBooleanAttr) return specialFailure();
-      if (!vhloBooleanAttr.getValue()) return specialSuccess();
-      stablehloAttr = UnitAttr::get(pattern.getContext());
-    }
-    if (vhloName == "has_dynamic_root") {
-      auto vhloBooleanAttr = dyn_cast<vhlo::BooleanV1Attr>(vhloAttr);
-      if (!vhloBooleanAttr) return specialFailure();
-      if (!vhloBooleanAttr.getValue()) return specialSuccess();
-      stablehloAttr = UnitAttr::get(pattern.getContext());
-    }
+    return notSpecial();
   }
   if constexpr (std::is_same<VhloOpTy, vhlo::CustomCallOpV2>::value) {
-    if (vhloName == "called_computations") {
-      stablehloAttr =
-          convertCustomCallCalledComputations(vhloAttr, typeConverter);
-      if (!stablehloAttr) return specialFailure();
-    }
+    if (vhloName == "called_computations")
+      return emplaceSpecialAttr(
+          vhloName,
+          convertCustomCallCalledComputations(
+              vhloAttr, pattern.getTypeConverter<vhlo::VhloTypeConverter>()),
+          stablehloAttrs);
+    return notSpecial();
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::CompositeOpV2>::value) {
-    if (vhloName == "decomposition") {
-      stablehloAttr = convertSymbol(vhloAttr, typeConverter);
-      if (!stablehloAttr) return specialFailure();
-    }
-  }
-  if constexpr (std::is_same<VhloOpTy, vhlo::CallOpV1>::value) {
-    if (vhloName == "callee") {
-      stablehloAttr = convertFuncCallee(vhloAttr, typeConverter);
-      if (!stablehloAttr) return specialFailure();
-    }
-  }
-  if (stablehloAttr) {
-    stablehloAttrs.emplace_back(stablehloName, stablehloAttr);
-    return specialSuccess();
+  if constexpr (llvm::is_one_of<VhloOpTy, vhlo::CompositeOpV2,
+                                vhlo::CallOpV1>::value) {
+    if (vhloName == "decomposition" || vhloName == "callee")
+      return emplaceSpecialAttr(
+          vhloName,
+          convertSymbol(vhloAttr,
+                        pattern.getTypeConverter<vhlo::VhloTypeConverter>()),
+          stablehloAttrs);
+    return notSpecial();
   }
   if constexpr (std::is_same<VhloOpTy, vhlo::FftOpV1>::value) {
     if (vhloName == "fft_length")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
+      return convertDenseI64Array(pattern, vhloName, vhloAttr, stablehloAttrs);
+    return notSpecial();
   }
   if constexpr (std::is_same<VhloOpTy, vhlo::BroadcastOpV1>::value) {
     if (vhloName == "broadcast_sizes")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
+      return convertDenseI64Array(pattern, vhloName, vhloAttr, stablehloAttrs);
+    return notSpecial();
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::DynamicSliceOpV1>::value) {
+  if constexpr (llvm::is_one_of<VhloOpTy, vhlo::DynamicSliceOpV1,
+                                vhlo::GatherOpV2>::value) {
     if (vhloName == "slice_sizes")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
+      return convertDenseI64Array(pattern, vhloName, vhloAttr, stablehloAttrs);
+    return notSpecial();
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::ReverseOpV1>::value) {
+  if constexpr (llvm::is_one_of<VhloOpTy, vhlo::MapOpV1, vhlo::ReduceOpV1,
+                                vhlo::ReverseOpV1>::value) {
     if (vhloName == "dimensions")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
+      return convertDenseI64Array(pattern, vhloName, vhloAttr, stablehloAttrs);
+    return notSpecial();
   }
   if constexpr (std::is_same<VhloOpTy, vhlo::TransposeOpV1>::value) {
     if (vhloName == "permutation")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
+      return convertDenseI64Array(pattern, vhloName, vhloAttr, stablehloAttrs);
+    return notSpecial();
   }
   if constexpr (std::is_same<VhloOpTy, vhlo::PadOpV1>::value) {
     if (vhloName == "edge_padding_low" || vhloName == "edge_padding_high" ||
         vhloName == "interior_padding")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
+      return convertDenseI64Array(pattern, vhloName, vhloAttr, stablehloAttrs);
+    return notSpecial();
   }
   if constexpr (std::is_same<VhloOpTy, vhlo::SliceOpV1>::value) {
     if (vhloName == "start_indices" || vhloName == "limit_indices" ||
         vhloName == "strides")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
+      return convertDenseI64Array(pattern, vhloName, vhloAttr, stablehloAttrs);
+    return notSpecial();
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::BroadcastInDimOpV1>::value) {
-    if (vhloName == "broadcast_dimensions")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
-  }
-  if constexpr (std::is_same<VhloOpTy,
-                             vhlo::DynamicBroadcastInDimOpV1>::value) {
+  if constexpr (llvm::is_one_of<VhloOpTy, vhlo::BroadcastInDimOpV1,
+                                vhlo::DynamicBroadcastInDimOpV1>::value) {
     if (vhloName == "broadcast_dimensions" ||
         vhloName == "known_expanding_dimensions" ||
         vhloName == "known_nonexpanding_dimensions")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
+      return convertDenseI64Array(pattern, vhloName, vhloAttr, stablehloAttrs);
+    return notSpecial();
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::SelectAndScatterOpV1>::value) {
-    if (vhloName == "window_dimensions" || vhloName == "window_strides")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
-  }
-  if constexpr (std::is_same<VhloOpTy, vhlo::ReduceWindowOpV1>::value) {
+  if constexpr (llvm::is_one_of<VhloOpTy, vhlo::SelectAndScatterOpV1,
+                                vhlo::ReduceWindowOpV1>::value) {
     if (vhloName == "window_dimensions" || vhloName == "window_strides" ||
         vhloName == "base_dilations" || vhloName == "window_dilations")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
+      return convertDenseI64Array(pattern, vhloName, vhloAttr, stablehloAttrs);
+    return notSpecial();
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::MapOpV1>::value ||
-                std::is_same<VhloOpTy, vhlo::ReduceOpV1>::value) {
-    if (vhloName == "dimensions")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
-  }
-  if constexpr (std::is_same<VhloOpTy, vhlo::GatherOpV2>::value) {
-    if (vhloName == "slice_sizes")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
-  }
-  if constexpr (std::is_same<VhloOpTy, vhlo::ConvolutionOpV1>::value ||
-                std::is_same<VhloOpTy, vhlo::DynamicConvOpV2>::value) {
+  if constexpr (llvm::is_one_of<VhloOpTy, vhlo::ConvolutionOpV1,
+                                vhlo::DynamicConvOpV2>::value) {
     if (vhloName == "lhs_dilation" || vhloName == "rhs_dilation" ||
         vhloName == "window_strides")
-      return convertDenseI64Array(typeConverter, vhloName, vhloAttr,
-                                  stablehloAttrs);
+      return convertDenseI64Array(pattern, vhloName, vhloAttr, stablehloAttrs);
     if (vhloName == "window_reversal")
-      return convertDenseBoolArray(typeConverter, vhloName, vhloAttr,
-                                   stablehloAttrs);
+      return convertDenseArray<bool, DenseBoolArrayAttr>(
+          pattern, vhloName, vhloAttr, stablehloAttrs);
+    return notSpecial();
   }
-  return notSpecial();
+}
+
+template <typename VhloOpTy>
+constexpr SpecialConverter getSpecialConverter() {
+  // Ops with no matching branch in `convertSpecial` deduce a `void` return
+  // type, avoiding per-op converter instantiation and indirect calls.
+  if constexpr (std::is_same<decltype(&convertSpecial<VhloOpTy>),
+                             SpecialConverter>::value) {
+    return &convertSpecial<VhloOpTy>;
+  }
+  return nullptr;
 }
 
 //===----------------------------------------------------------------------===//
@@ -882,7 +892,7 @@ bool isString(Attribute vhloAttr, StringRef value) {
 template <typename VhloOpTy>
 LogicalResult removeDefaults(const OpConversionPattern<VhloOpTy>& pattern,
                              VhloOpTy vhloOp,
-                             SmallVector<NamedAttribute>& vhloAttrs) {
+                             SmallVectorImpl<NamedAttribute>& vhloAttrs) {
   if constexpr (std::is_same<VhloOpTy, vhlo::FuncOpV1>::value) {
     if (isString(vhloOp.getSymVisibilityAttr(), ""))
       eraseAttrs(vhloAttrs, "sym_visibility");
@@ -891,33 +901,26 @@ LogicalResult removeDefaults(const OpConversionPattern<VhloOpTy>& pattern,
     if (isEmptyArray(vhloOp.getResAttrsAttr()))
       eraseAttrs(vhloAttrs, "res_attrs");
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::AllGatherOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::AllReduceOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::ReduceScatterOpV1>::value) {
+  if constexpr (llvm::is_one_of<
+                    VhloOpTy, vhlo::AllGatherOpV2, vhlo::AllReduceOpV2,
+                    vhlo::AllToAllOpV2, vhlo::CollectiveBroadcastOpV1,
+                    vhlo::CollectiveBroadcastOpV2, vhlo::CollectivePermuteOpV1,
+                    vhlo::CollectiveReduceOpV1,
+                    vhlo::ReduceScatterOpV1>::value) {
     if (isInteger(vhloOp.getChannelIdAttr(), 0))
       eraseAttrs(vhloAttrs, "channel_id");
-    if (isBoolean(vhloOp.getUseGlobalDeviceIdsAttr(), false))
-      eraseAttrs(vhloAttrs, "use_global_device_ids");
-  }
-  if constexpr (std::is_same<VhloOpTy, vhlo::AllToAllOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::CollectivePermuteOpV1>::value ||
-                std::is_same<VhloOpTy, vhlo::CollectiveBroadcastOpV1>::value) {
-    if (isInteger(vhloOp.getChannelIdAttr(), 0))
-      eraseAttrs(vhloAttrs, "channel_id");
-  }
-  if constexpr (std::is_same<VhloOpTy, vhlo::CollectiveBroadcastOpV2>::value) {
-    if (isInteger(vhloOp.getChannelIdAttr(), 0))
-      eraseAttrs(vhloAttrs, "channel_id");
-    if (isBoolean(vhloOp.getHasDynamicRootAttr(), false))
-      eraseAttrs(vhloAttrs, "has_dynamic_root");
-  }
-  if constexpr (std::is_same<VhloOpTy, vhlo::CollectiveReduceOpV1>::value) {
-    if (isInteger(vhloOp.getChannelIdAttr(), 0))
-      eraseAttrs(vhloAttrs, "channel_id");
-    if (isBoolean(vhloOp.getUseGlobalDeviceIdsAttr(), false))
-      eraseAttrs(vhloAttrs, "use_global_device_ids");
-    if (isBoolean(vhloOp.getHasDynamicRootAttr(), false))
-      eraseAttrs(vhloAttrs, "has_dynamic_root");
+    if constexpr (llvm::is_one_of<VhloOpTy, vhlo::AllGatherOpV2,
+                                  vhlo::AllReduceOpV2,
+                                  vhlo::CollectiveReduceOpV1,
+                                  vhlo::ReduceScatterOpV1>::value) {
+      if (isBoolean(vhloOp.getUseGlobalDeviceIdsAttr(), false))
+        eraseAttrs(vhloAttrs, "use_global_device_ids");
+    }
+    if constexpr (llvm::is_one_of<VhloOpTy, vhlo::CollectiveBroadcastOpV2,
+                                  vhlo::CollectiveReduceOpV1>::value) {
+      if (isBoolean(vhloOp.getHasDynamicRootAttr(), false))
+        eraseAttrs(vhloAttrs, "has_dynamic_root");
+    }
   }
   if constexpr (std::is_same<VhloOpTy, vhlo::CholeskyOpV1>::value) {
     if (isBoolean(vhloOp.getLowerAttr(), false)) eraseAttrs(vhloAttrs, "lower");
@@ -936,8 +939,8 @@ LogicalResult removeDefaults(const OpConversionPattern<VhloOpTy>& pattern,
       eraseAttrs(vhloAttrs, "composite_attributes");
     }
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::ConvolutionOpV1>::value ||
-                std::is_same<VhloOpTy, vhlo::DynamicConvOpV2>::value) {
+  if constexpr (llvm::is_one_of<VhloOpTy, vhlo::ConvolutionOpV1,
+                                vhlo::DynamicConvOpV2>::value) {
     if (isSplatTensor(pattern, vhloOp.getWindowStridesAttr(), 1ll))
       eraseAttrs(vhloAttrs, "window_strides");
     if constexpr (std::is_same<VhloOpTy, vhlo::ConvolutionOpV1>::value) {
@@ -950,10 +953,6 @@ LogicalResult removeDefaults(const OpConversionPattern<VhloOpTy>& pattern,
       eraseAttrs(vhloAttrs, "rhs_dilation");
     if (isSplatTensor(pattern, vhloOp.getWindowReversalAttr(), false))
       eraseAttrs(vhloAttrs, "window_reversal");
-    if (isSplatArray(vhloOp.getPrecisionConfigAttr(),
-                     vhlo::PrecisionV1Attr::get(pattern.getContext(),
-                                                vhlo::PrecisionV1::DEFAULT)))
-      eraseAttrs(vhloAttrs, "precision_config");
   }
   if constexpr (std::is_same<VhloOpTy, vhlo::CustomCallOpV2>::value) {
     if (isBoolean(vhloOp.getHasSideEffectAttr(), false))
@@ -978,8 +977,9 @@ LogicalResult removeDefaults(const OpConversionPattern<VhloOpTy>& pattern,
     if (isEmptyArray(vhloOp.getResultTilings()))
       eraseAttrs(vhloAttrs, "result_tilings");
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::DotGeneralOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::DotOpV1>::value) {
+  if constexpr (llvm::is_one_of<VhloOpTy, vhlo::ConvolutionOpV1,
+                                vhlo::DynamicConvOpV2, vhlo::DotGeneralOpV3,
+                                vhlo::DotOpV1>::value) {
     if (isSplatArray(vhloOp.getPrecisionConfigAttr(),
                      vhlo::PrecisionV1Attr::get(pattern.getContext(),
                                                 vhlo::PrecisionV1::DEFAULT)))
@@ -992,8 +992,8 @@ LogicalResult removeDefaults(const OpConversionPattern<VhloOpTy>& pattern,
     if (isEmptyTensor(vhloOp.getKnownNonexpandingDimensionsAttr()))
       eraseAttrs(vhloAttrs, "known_nonexpanding_dimensions");
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::DynamicGatherOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::GatherOpV2>::value) {
+  if constexpr (llvm::is_one_of<VhloOpTy, vhlo::DynamicGatherOpV2,
+                                vhlo::GatherOpV2, vhlo::ScatterOpV2>::value) {
     if (isBoolean(vhloOp.getIndicesAreSortedAttr(), false))
       eraseAttrs(vhloAttrs, "indices_are_sorted");
   }
@@ -1013,27 +1013,22 @@ LogicalResult removeDefaults(const OpConversionPattern<VhloOpTy>& pattern,
     if (isEmptyTensor(vhloOp.getSourceTargetPairs()))
       eraseAttrs(vhloAttrs, "source_target_pairs");
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::ReduceWindowOpV1>::value) {
+  if constexpr (llvm::is_one_of<VhloOpTy, vhlo::ReduceWindowOpV1,
+                                vhlo::SelectAndScatterOpV1>::value) {
     if (isSplatTensor(pattern, vhloOp.getWindowStridesAttr(), 1ll))
       eraseAttrs(vhloAttrs, "window_strides");
-    if (isSplatTensor(pattern, vhloOp.getBaseDilationsAttr(), 1ll))
-      eraseAttrs(vhloAttrs, "base_dilations");
-    if (isSplatTensor(pattern, vhloOp.getWindowDilationsAttr(), 1ll))
-      eraseAttrs(vhloAttrs, "window_dilations");
+    if constexpr (std::is_same<VhloOpTy, vhlo::ReduceWindowOpV1>::value) {
+      if (isSplatTensor(pattern, vhloOp.getBaseDilationsAttr(), 1ll))
+        eraseAttrs(vhloAttrs, "base_dilations");
+      if (isSplatTensor(pattern, vhloOp.getWindowDilationsAttr(), 1ll))
+        eraseAttrs(vhloAttrs, "window_dilations");
+    }
     if (isSplatTensor(pattern, vhloOp.getPaddingAttr(), 0ll))
       eraseAttrs(vhloAttrs, "padding");
   }
   if constexpr (std::is_same<VhloOpTy, vhlo::ScatterOpV2>::value) {
-    if (isBoolean(vhloOp.getIndicesAreSortedAttr(), false))
-      eraseAttrs(vhloAttrs, "indices_are_sorted");
     if (isBoolean(vhloOp.getUniqueIndicesAttr(), false))
       eraseAttrs(vhloAttrs, "unique_indices");
-  }
-  if constexpr (std::is_same<VhloOpTy, vhlo::SelectAndScatterOpV1>::value) {
-    if (isSplatTensor(pattern, vhloOp.getWindowStridesAttr(), 1ll))
-      eraseAttrs(vhloAttrs, "window_strides");
-    if (isSplatTensor(pattern, vhloOp.getPaddingAttr(), 0ll))
-      eraseAttrs(vhloAttrs, "padding");
   }
   if constexpr (std::is_same<VhloOpTy, vhlo::SortOpV1>::value) {
     if (isInteger(vhloOp.getDimensionAttr(), -1))
@@ -1041,18 +1036,12 @@ LogicalResult removeDefaults(const OpConversionPattern<VhloOpTy>& pattern,
     if (isBoolean(vhloOp.getIsStableAttr(), false))
       eraseAttrs(vhloAttrs, "is_stable");
   }
-  if constexpr (std::is_same<VhloOpTy, vhlo::CbrtOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::CosineOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::ExpOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::Expm1OpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::LogOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::Log1pOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::LogisticOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::RsqrtOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::SineOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::SqrtOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::TanOpV2>::value ||
-                std::is_same<VhloOpTy, vhlo::TanhOpV2>::value) {
+  if constexpr (llvm::is_one_of<VhloOpTy, vhlo::CbrtOpV2, vhlo::CosineOpV2,
+                                vhlo::ExpOpV2, vhlo::Expm1OpV2, vhlo::Exp2OpV1,
+                                vhlo::LogOpV2, vhlo::Log1pOpV2, vhlo::Log2OpV1,
+                                vhlo::LogisticOpV2, vhlo::RsqrtOpV2,
+                                vhlo::SineOpV2, vhlo::SqrtOpV2, vhlo::TanOpV2,
+                                vhlo::TanhOpV2>::value) {
     if (isDefaultResultAccuracyAttribute(vhloOp.getResultAccuracyAttr())) {
       eraseAttrs(vhloAttrs, "result_accuracy");
     }
@@ -1064,6 +1053,54 @@ LogicalResult removeDefaults(const OpConversionPattern<VhloOpTy>& pattern,
 // VHLO --> StableHLO operations
 //===----------------------------------------------------------------------===//
 
+LogicalResult convertTypesAndAttrs(
+    const ConversionPattern& pattern, Operation* vhloOp,
+    ArrayRef<NamedAttribute> vhloAttrs, SmallVectorImpl<Type>& stablehloTypes,
+    SmallVectorImpl<NamedAttribute>& stablehloAttrs,
+    SpecialConverter convertSpecial) {
+  if (failed(pattern.getTypeConverter()->convertTypes(vhloOp->getResultTypes(),
+                                                      stablehloTypes)))
+    return failure();
+
+  // Convert VHLO attributes to StableHLO equivalents.
+  // There are two paths:
+  //   1) Generic path where default logic applies, and there is a 1:1
+  //      mapping from VHLO to StableHLO.
+  //   2) Special cases (currently, about a dozen) where there is not 1:1
+  //      mapping from VHLO to StableHLO.
+  if (vhloAttrs.empty()) return success();
+  stablehloAttrs.reserve(stablehloAttrs.size() + vhloAttrs.size());
+  const auto* typeConverter =
+      pattern.getTypeConverter<vhlo::VhloTypeConverter>();
+  for (NamedAttribute vhloAttr : vhloAttrs) {
+    if (convertSpecial) {
+      auto result = convertSpecial(pattern, vhloAttr.getName(),
+                                   vhloAttr.getValue(), stablehloAttrs);
+      if (result == SpecialResult::SPECIAL_SUCCESS) continue;
+      if (result == SpecialResult::SPECIAL_FAILURE) return failure();
+    }
+    auto stablehloAttr = convertGeneric(vhloAttr.getValue(), typeConverter);
+    if (!stablehloAttr) return failure();
+    vhloAttr.setValue(stablehloAttr);
+    stablehloAttrs.push_back(vhloAttr);
+  }
+  return success();
+}
+
+LogicalResult convertRegions(Operation* vhloOp, Operation* stablehloOp,
+                             ConversionPatternRewriter& rewriter,
+                             const TypeConverter& typeConverter) {
+  for (auto [vhloRegion, stablehloRegion] :
+       llvm::zip_equal(vhloOp->getRegions(), stablehloOp->getRegions())) {
+    rewriter.inlineRegionBefore(vhloRegion, stablehloRegion,
+                                stablehloRegion.end());
+    if (failed(rewriter.convertRegionTypes(&stablehloRegion, typeConverter,
+                                           /*entryConversion=*/nullptr)))
+      return failure();
+  }
+  return success();
+}
+
 template <typename VhloOpTy>
 class VhloToStablehloOpConverter : public OpConversionPattern<VhloOpTy> {
  public:
@@ -1072,42 +1109,18 @@ class VhloToStablehloOpConverter : public OpConversionPattern<VhloOpTy> {
       VhloOpTy vhloOp, typename VhloOpTy::Adaptor adaptor,
       ConversionPatternRewriter& rewriter) const final {
     SmallVector<Type> stablehloTypes;
-    if (failed(this->getTypeConverter()->convertTypes(vhloOp->getResultTypes(),
-                                                      stablehloTypes)))
+    auto vhloAttrs = llvm::to_vector<24>(vhloOp->getAttrs());
+    SmallVector<NamedAttribute, 8> stablehloAttrs;
+    if (failed(removeDefaults(*this, vhloOp, vhloAttrs)) ||
+        failed(implodeSpecial(*this, vhloOp, vhloAttrs, stablehloAttrs)) ||
+        failed(convertTypesAndAttrs(*this, vhloOp, vhloAttrs, stablehloTypes,
+                                    stablehloAttrs,
+                                    getSpecialConverter<VhloOpTy>())))
       return failure();
 
     // These operands have already been converted to StableHLO by
     // the dialect conversion infrastructure.
     ValueRange stablehloOperands = adaptor.getOperands();
-
-    // Convert VHLO attributes to StableHLO equivalents.
-    // There are two paths:
-    //   1) Generic path where default logic applies, and there is a 1:1
-    //      mapping from VHLO to StableHLO.
-    //   2) Special cases (currently, about a dozen) where there is not 1:1
-    //      mapping from VHLO to StableHLO.
-    SmallVector<NamedAttribute> vhloAttrs = to_vector(vhloOp->getAttrs());
-    SmallVector<NamedAttribute> stablehloAttrs;
-    if (failed(removeDefaults(*this, vhloOp, vhloAttrs))) return failure();
-    if (failed(implodeSpecial(*this, vhloOp, vhloAttrs, stablehloAttrs)))
-      return failure();
-    for (NamedAttribute vhloAttr : vhloAttrs) {
-      auto result = convertSpecial(*this, vhloAttr.getName(),
-                                   vhloAttr.getValue(), stablehloAttrs);
-      switch (result) {
-        case SpecialResult::SPECIAL_SUCCESS:
-          break;
-        case SpecialResult::SPECIAL_FAILURE:
-          return failure();
-        case SpecialResult::NOT_SPECIAL:
-          auto stablehloAttr = convertGeneric(
-              vhloAttr.getValue(),
-              this->template getTypeConverter<vhlo::VhloTypeConverter>());
-          if (!stablehloAttr) return failure();
-          stablehloAttrs.push_back({vhloAttr.getName(), stablehloAttr});
-          break;
-      }
-    }
 
     // Replace vhlo.return --> func.return if direct parent is a func op.
     if constexpr (std::is_same<VhloOpTy, vhlo::ReturnOpV1>::value) {
@@ -1121,24 +1134,22 @@ class VhloToStablehloOpConverter : public OpConversionPattern<VhloOpTy> {
     // Convert the VHLO operation to a StableHLO equivalent. This can almost be
     // done in a generic fashion, except for ops with a variadic number of
     // regions which means an additional argument for the generic builder.
-    VhloToStablehloOp<VhloOpTy> stablehloOp;
+    using StablehloOpTy = VhloToStablehloOp<VhloOpTy>;
+    StablehloOpTy stablehloOp;
     if constexpr (VhloOpTy::template hasTrait<OpTrait::VariadicRegions>()) {
-      stablehloOp = VhloToStablehloOp<VhloOpTy>::create(
+      stablehloOp = StablehloOpTy::create(
           rewriter, vhloOp.getLoc(), stablehloTypes, stablehloOperands,
-          stablehloAttrs, vhloOp.getNumRegions());
+          typename StablehloOpTy::Properties{}, stablehloAttrs,
+          vhloOp.getNumRegions());
     } else {
-      stablehloOp = VhloToStablehloOp<VhloOpTy>::create(
+      stablehloOp = StablehloOpTy::create(
           rewriter, vhloOp.getLoc(), stablehloTypes, stablehloOperands,
-          stablehloAttrs);
+          typename StablehloOpTy::Properties{}, stablehloAttrs);
     }
 
-    for (auto [vhloRegion, stablehloRegion] :
-         llvm::zip_equal(vhloOp->getRegions(), stablehloOp->getRegions())) {
-      rewriter.inlineRegionBefore(vhloRegion, stablehloRegion,
-                                  stablehloRegion.end());
-      if (failed(rewriter.convertRegionTypes(&stablehloRegion,
-                                             *this->getTypeConverter(),
-                                             /*entryConversion=*/nullptr)))
+    if constexpr (!VhloOpTy::template hasTrait<OpTrait::ZeroRegions>()) {
+      if (failed(convertRegions(vhloOp, stablehloOp, rewriter,
+                                *this->getTypeConverter())))
         return failure();
     }
 
@@ -1177,13 +1188,21 @@ struct ReconcileUnrealizedConversionCasts
   }
 };
 
+void addPattern(RewritePatternSet* patterns,
+                std::unique_ptr<RewritePattern> pattern) {
+  patterns->add(std::move(pattern));
+}
+
 template <typename... StablehloOpTypes>
 void populateVhloToStablehloPatterns(MLIRContext* context,
                                      RewritePatternSet* patterns,
                                      vhlo::VhloTypeConverter* converter) {
-  patterns
-      ->add<VhloToStablehloOpConverter<StablehloToVhloOp<StablehloOpTypes>>...>(
-          *converter, context);
+  (addPattern(
+       patterns,
+       std::make_unique<
+           VhloToStablehloOpConverter<StablehloToVhloOp<StablehloOpTypes>>>(
+           *converter, context)),
+   ...);
 }
 
 }  // namespace

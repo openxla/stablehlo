@@ -187,7 +187,8 @@ LogicalResult inferCollectivePermuteOp(
     SmallVectorImpl<Type>& inferredReturnTypes);
 
 LogicalResult inferCompareOp(
-    MLIRContext* context, std::optional<Location>, Value lhs,
+    MLIRContext* context, std::optional<Location> location, Value lhs,
+    std::optional<StringRef> compareType,
     SmallVectorImpl<ShapedTypeComponents>& inferredReturnShapes);
 
 LogicalResult inferComplexOp(std::optional<Location> location, Value lhs,
@@ -228,13 +229,21 @@ LogicalResult inferDotOp(
     RankedTensorType rhsType, std::optional<ArrayAttr> precisionConfig,
     SmallVectorImpl<ShapedTypeComponents>& inferredReturnShapes);
 
+struct DotSparsityDim {
+  int64_t dimension;
+  int64_t numNonZero;
+  int64_t blockSize;
+};
+
 LogicalResult checkDotGeneralConstraints(
     std::optional<Location> location, Type lhsType, Type rhsType,
     ArrayRef<int64_t> lhsBatchingDimensions,
     ArrayRef<int64_t> rhsBatchingDimensions,
     ArrayRef<int64_t> lhsContractingDimensions,
     ArrayRef<int64_t> rhsContractingDimensions,
-    std::optional<ArrayAttr> precisionConfig);
+    std::optional<ArrayAttr> precisionConfig,
+    std::optional<DotSparsityDim> lhsSparsity = std::nullopt,
+    std::optional<DotSparsityDim> rhsSparsity = std::nullopt);
 
 LogicalResult inferDotGeneralOp(
     std::optional<Location> location, Type lhsType, Type rhsType,
@@ -243,7 +252,9 @@ LogicalResult inferDotGeneralOp(
     ArrayRef<int64_t> lhsContractingDimensions,
     ArrayRef<int64_t> rhsContractingDimensions,
     std::optional<ArrayAttr> precisionConfig,
-    SmallVectorImpl<ShapedTypeComponents>& inferredReturnShapes);
+    SmallVectorImpl<ShapedTypeComponents>& inferredReturnShapes,
+    std::optional<DotSparsityDim> lhsSparsity = std::nullopt,
+    std::optional<DotSparsityDim> rhsSparsity = std::nullopt);
 
 LogicalResult inferDynamicConvOp(
     std::optional<Location> location, Type lhsType, Type rhsType, Value padding,
@@ -483,15 +494,48 @@ LogicalResult verifyDotOp(std::optional<Location> location,
                           std::optional<ArrayAttr> precisionConfig,
                           Value result);
 
-LogicalResult verifyDotGeneralOp(std::optional<Location> location, Value lhs,
-                                 Value rhs,
-                                 ArrayRef<int64_t> lhsBatchingDimensions,
-                                 ArrayRef<int64_t> rhsBatchingDimensions,
-                                 ArrayRef<int64_t> lhsContractingDimensions,
-                                 ArrayRef<int64_t> rhsContractingDimensions,
-                                 std::optional<ArrayAttr> precisionConfig,
-                                 bool isDefaultPrecisionConfig,
-                                 bool hasAlgorithmSpecified, Value result);
+LogicalResult verifyDotGeneralOp(
+    std::optional<Location> location, Value lhs, Value rhs,
+    ArrayRef<int64_t> lhsBatchingDimensions,
+    ArrayRef<int64_t> rhsBatchingDimensions,
+    ArrayRef<int64_t> lhsContractingDimensions,
+    ArrayRef<int64_t> rhsContractingDimensions,
+    std::optional<ArrayAttr> precisionConfig, bool isDefaultPrecisionConfig,
+    bool hasAlgorithmSpecified, Value result,
+    std::optional<DotSparsityDim> lhsSparsity = {},
+    std::optional<DotSparsityDim> rhsSparsity = {});
+
+// Dialect independent view of a dot_general block scaling entry. Indices count
+// lhs as 0, rhs as 1 and ext_operands[i] as i + 2.
+struct DotBlockScaling {
+  int64_t scaleIdx;
+  std::optional<int64_t> zeroIdx;
+  ArrayRef<int64_t> strides;
+  ArrayRef<int64_t> steps;
+  ArrayRef<int64_t> blockSizes;
+};
+
+// Dialect independent view of a dot_general sparsity entry.
+struct DotSparsity {
+  int64_t numNonZero;
+  int64_t blockSize;
+  int64_t dimension;
+  int64_t stride;
+  int64_t idx;
+};
+
+// Verifies the block scaling and sparsity configs of a dot_general against its
+// operands (dot_general_c25 to dot_general_c40). `hasBlockScalingConfig` and
+// `hasSparsityConfig` say whether each config attribute is present, so that a
+// present config with neither side set is rejected (dot_general_c27).
+LogicalResult verifyDotGeneralExtensions(
+    std::optional<Location> location, Value lhs, Value rhs,
+    ValueRange extOperands, ArrayRef<int64_t> lhsContractingDimensions,
+    ArrayRef<int64_t> rhsContractingDimensions, bool hasBlockScalingConfig,
+    std::optional<DotBlockScaling> lhsBlockScaling,
+    std::optional<DotBlockScaling> rhsBlockScaling, bool hasSparsityConfig,
+    std::optional<DotSparsity> lhsSparsity,
+    std::optional<DotSparsity> rhsSparsity);
 
 LogicalResult verifyDotAlgorithmAttr(
     ::llvm::function_ref<InFlightDiagnostic()> emitError, Type lhsPrecisionType,
