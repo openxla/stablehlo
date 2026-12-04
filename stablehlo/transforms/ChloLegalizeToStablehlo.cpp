@@ -1706,8 +1706,8 @@ Value materializeDigamma(OpBuilder& rewriter, Location loc, ValueRange args) {
   auto xTy = cast<ShapedType>(x.getType());
   Type intTy = xTy.clone(
       rewriter.getIntegerType(xTy.getElementType().getIntOrFloatBitWidth()));
-  Value xAsInt = mlir::stablehlo::BitcastConvertOp::create(rewriter, loc,
-                                                           intTy, x);
+  Value xAsInt =
+      mlir::stablehlo::BitcastConvertOp::create(rewriter, loc, intTy, x);
   Value signBitIsSet = mlir::stablehlo::CompareOp::create(
       rewriter, loc, xAsInt, getConstantLike(rewriter, loc, 0, xAsInt),
       mlir::stablehlo::ComparisonDirection::LT);
