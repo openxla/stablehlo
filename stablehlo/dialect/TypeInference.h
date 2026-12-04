@@ -67,6 +67,10 @@ LogicalResult checkDimsDistinct(std::optional<Location> loc,
 
 bool verifyCompatibleDims(int64_t dimSize1, int64_t dimSize2);
 
+// Return the element bit width, counting both complex components and using the
+// storage type for quantized types.
+unsigned getBitWidth(Type type);
+
 // WindowDimension described how the kernel window moves across the base area
 // in a particular dimension.
 // Describes the windowing in an operation such as convolution.
