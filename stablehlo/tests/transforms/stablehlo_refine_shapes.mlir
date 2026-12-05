@@ -591,9 +591,18 @@ func.func @refine_all_gather_flattened_ids(%arg0: tensor<4x4xf32>) -> tensor<4x?
 
 // CHECK-LABEL: func @refine_bitcast_convert_different_bitwidths
 func.func @refine_bitcast_convert_different_bitwidths(%arg0 : tensor<4xf32>) -> tensor<?x?xi8> {
-  // CHECK: stablehlo.bitcast_convert{{.*}} -> tensor<?x?xi8>
+  // CHECK: stablehlo.bitcast_convert{{.*}} -> tensor<4x4xi8>
   %0 = stablehlo.bitcast_convert %arg0 : (tensor<4xf32>) -> tensor<?x?xi8>
   func.return %0 : tensor<?x?xi8>
+}
+
+// -----
+
+// CHECK-LABEL: func @refine_bitcast_convert_different_bitwidths_wider
+func.func @refine_bitcast_convert_different_bitwidths_wider(%arg0 : tensor<4x2xi16>) -> tensor<?xf32> {
+  // CHECK: stablehlo.bitcast_convert{{.*}} -> tensor<4xf32>
+  %0 = stablehlo.bitcast_convert %arg0 : (tensor<4x2xi16>) -> tensor<?xf32>
+  func.return %0 : tensor<?xf32>
 }
 
 // -----
