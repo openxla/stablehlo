@@ -128,7 +128,7 @@ parseInterpreterArguments(std::string argsStr, MLIRContext* context) {
   if (!argsStr.empty() && argsStr[0] == '@') {
     llvm::SmallVector<llvm::StringRef> fileNames;
     llvm::StringRef(argsStr).split(fileNames, ',');
-    for (llvm::StringRef &fileName : fileNames) fileName.consume_front("@");
+    for (llvm::StringRef& fileName : fileNames) fileName.consume_front("@");
 
     auto isNumPy = [](llvm::StringRef fileName) {
       return fileName.ends_with(".npy");
