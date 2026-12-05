@@ -552,13 +552,17 @@ func.func @dynamic_reduce_window_sum_nhwc(%arg0: tensor<?x?x?x?xf32>,
 // CHECK:         %[[WINDOW:.+]] = tensor.empty() : tensor<3x3xf32>
 // CHECK:         %[[D0:.+]] = tensor.dim %[[ARG0]], %[[C0]] : tensor<?x?x?x?xf32>
 // CHECK:         %[[T1:.+]] = tensor.dim %[[ARG0]], %[[C1]] : tensor<?x?x?x?xf32>
+// CHECK:         %[[U1:.+]] = arith.cmpi ult, %[[T1]], %[[C3]] : index
 // CHECK:         %[[T2:.+]] = arith.subi %[[T1]], %[[C3]]
 // CHECK:         %[[T3:.+]] = arith.divui %[[T2]], %[[C2]]
-// CHECK:         %[[D1:.+]] = arith.addi %[[T3]], %[[C1]]
-// CHECK:         %[[T1:.+]] = tensor.dim %[[ARG0]], %[[C2]] : tensor<?x?x?x?xf32>
-// CHECK:         %[[T2:.+]] = arith.subi %[[T1]], %[[C3]]
-// CHECK:         %[[T3:.+]] = arith.divui %[[T2]], %[[C2]]
-// CHECK:         %[[D2:.+]] = arith.addi %[[T3]], %[[C1]]
+// CHECK:         %[[T4:.+]] = arith.addi %[[T3]], %[[C1]]
+// CHECK:         %[[D1:.+]] = arith.select %[[U1]], %[[C0]], %[[T4]] : index
+// CHECK:         %[[W1:.+]] = tensor.dim %[[ARG0]], %[[C2]] : tensor<?x?x?x?xf32>
+// CHECK:         %[[U2:.+]] = arith.cmpi ult, %[[W1]], %[[C3]] : index
+// CHECK:         %[[W2:.+]] = arith.subi %[[W1]], %[[C3]]
+// CHECK:         %[[W3:.+]] = arith.divui %[[W2]], %[[C2]]
+// CHECK:         %[[W4:.+]] = arith.addi %[[W3]], %[[C1]]
+// CHECK:         %[[D2:.+]] = arith.select %[[U2]], %[[C0]], %[[W4]] : index
 // CHECK:         %[[D3:.+]] = tensor.dim %[[ARG0]], %[[C3]] : tensor<?x?x?x?xf32>
 // CHECK:         %[[INIT:.+]] = tensor.empty(%[[D0]], %[[D1]], %[[D2]], %[[D3]]) : tensor<?x?x?x?xf32>
 // CHECK:         %[[INIT_VAL:.+]] = tensor.extract %[[ARG1]][] : tensor<f32>
@@ -812,3 +816,177 @@ func.func @reduce_window_generic_scalar(%arg0: tensor<f32>, %arg1: tensor<f32>) 
   func.return %0 : tensor<f32>
 }
 // CHECK: linalg.generic {indexing_maps = [#[[MAP]], #[[MAP]], #[[MAP]]]
+
+// -----
+
+// CHECK-LABEL: func @dynamic_reduce_window_dilated_nhwc_max
+// CHECK-SAME:    %[[ARG0:[a-zA-Z0-9_]+]]: tensor<?x?x?x?xf32>
+func.func @dynamic_reduce_window_dilated_nhwc_max(
+    %arg0: tensor<?x?x?x?xf32>, %arg1: tensor<f32>) -> tensor<?x?x?x?xf32> {
+  %0 = "stablehlo.reduce_window"(%arg0, %arg1) ({
+  ^bb0(%arg2: tensor<f32>, %arg3: tensor<f32>):
+    %1 = stablehlo.maximum %arg2, %arg3 : tensor<f32>
+    "stablehlo.return"(%1) : (tensor<f32>) -> ()
+  }) {window_dilations = array<i64: 1, 2, 3, 1>,
+      window_dimensions = array<i64: 1, 3, 3, 1>,
+      window_strides = array<i64: 1, 2, 1, 1>}
+      : (tensor<?x?x?x?xf32>, tensor<f32>) -> tensor<?x?x?x?xf32>
+  func.return %0 : tensor<?x?x?x?xf32>
+}
+// CHECK-DAG: %[[C0:.+]] = arith.constant 0 : index
+// CHECK-DAG: %[[C1:.+]] = arith.constant 1 : index
+// CHECK-DAG: %[[C2:.+]] = arith.constant 2 : index
+// CHECK-DAG: %[[C5:.+]] = arith.constant 5 : index
+// CHECK-DAG: %[[C7:.+]] = arith.constant 7 : index
+// CHECK-DAG: %[[CM6:.+]] = arith.constant -6 : index
+// CHECK:     %[[H:.+]] = tensor.dim %[[ARG0]], %[[C1]]
+// CHECK:     %[[HU:.+]] = arith.cmpi ult, %[[H]], %[[C5]] : index
+// CHECK:     %[[HS:.+]] = arith.subi %[[H]], %[[C5]] : index
+// CHECK:     %[[HQ:.+]] = arith.divui %[[HS]], %[[C2]] : index
+// CHECK:     %[[HA:.+]] = arith.addi %[[HQ]], %[[C1]] : index
+// CHECK:     %[[HO:.+]] = arith.select %[[HU]], %[[C0]], %[[HA]] : index
+// CHECK:     %[[W:.+]] = tensor.dim %[[ARG0]], %[[C2]]
+// CHECK:     %[[WU:.+]] = arith.cmpi ult, %[[W]], %[[C7]] : index
+// CHECK:     %[[WA:.+]] = arith.addi %[[W]], %[[CM6]] : index
+// CHECK:     %[[WO:.+]] = arith.select %[[WU]], %[[C0]], %[[WA]] : index
+// CHECK:     tensor.empty({{.+}}, %[[HO]], %[[WO]], {{.+}}) : tensor<?x?x?x?xf32>
+// CHECK:     linalg.pooling_nhwc_max {dilations = dense<[2, 3]> : vector<2xi64>, strides = dense<[2, 1]> : vector<2xi64>}
+
+// -----
+
+// CHECK-LABEL: func @dynamic_reduce_window_dilated_ndhwc_min
+// CHECK-SAME:    %[[ARG0:[a-zA-Z0-9_]+]]: tensor<1x?x?x?x2xf32>
+func.func @dynamic_reduce_window_dilated_ndhwc_min(
+    %arg0: tensor<1x?x?x?x2xf32>, %arg1: tensor<f32>) -> tensor<1x?x?x?x2xf32> {
+  %0 = "stablehlo.reduce_window"(%arg0, %arg1) ({
+  ^bb0(%arg2: tensor<f32>, %arg3: tensor<f32>):
+    %1 = stablehlo.minimum %arg2, %arg3 : tensor<f32>
+    "stablehlo.return"(%1) : (tensor<f32>) -> ()
+  }) {window_dilations = array<i64: 1, 3, 2, 4, 1>,
+      window_dimensions = array<i64: 1, 2, 3, 1, 1>,
+      window_strides = array<i64: 1, 1, 2, 1, 1>}
+      : (tensor<1x?x?x?x2xf32>, tensor<f32>) -> tensor<1x?x?x?x2xf32>
+  func.return %0 : tensor<1x?x?x?x2xf32>
+}
+// CHECK-DAG: %[[C0:.+]] = arith.constant 0 : index
+// CHECK-DAG: %[[C1:.+]] = arith.constant 1 : index
+// CHECK-DAG: %[[C2:.+]] = arith.constant 2 : index
+// CHECK-DAG: %[[C3:.+]] = arith.constant 3 : index
+// CHECK-DAG: %[[CM3:.+]] = arith.constant -3 : index
+// CHECK-DAG: %[[C4:.+]] = arith.constant 4 : index
+// CHECK-DAG: %[[C5:.+]] = arith.constant 5 : index
+// CHECK:     %[[D:.+]] = tensor.dim %[[ARG0]], %[[C1]]
+// CHECK:     %[[DU:.+]] = arith.cmpi ult, %[[D]], %[[C4]] : index
+// CHECK:     %[[DA:.+]] = arith.addi %[[D]], %[[CM3]] : index
+// CHECK:     %[[DO:.+]] = arith.select %[[DU]], %[[C0]], %[[DA]] : index
+// CHECK:     %[[H:.+]] = tensor.dim %[[ARG0]], %[[C2]]
+// CHECK:     %[[HU:.+]] = arith.cmpi ult, %[[H]], %[[C5]] : index
+// CHECK:     %[[HS:.+]] = arith.subi %[[H]], %[[C5]] : index
+// CHECK:     %[[HQ:.+]] = arith.divui %[[HS]], %[[C2]] : index
+// CHECK:     %[[HA:.+]] = arith.addi %[[HQ]], %[[C1]] : index
+// CHECK:     %[[HO:.+]] = arith.select %[[HU]], %[[C0]], %[[HA]] : index
+// CHECK:     %[[W:.+]] = tensor.dim %[[ARG0]], %[[C3]]
+// CHECK:     %[[WU:.+]] = arith.cmpi ult, %[[W]], %[[C1]] : index
+// CHECK:     %[[WO:.+]] = arith.select %[[WU]], %[[C0]], %[[W]] : index
+// CHECK:     tensor.empty(%[[DO]], %[[HO]], %[[WO]]) : tensor<1x?x?x?x2xf32>
+// CHECK:     linalg.pooling_ndhwc_min {dilations = dense<[3, 2, 4]> : vector<3xi64>, strides = dense<[1, 2, 1]> : vector<3xi64>}
+
+// -----
+
+// CHECK-LABEL: func @dynamic_reduce_window_bounds_encoding
+func.func @dynamic_reduce_window_bounds_encoding(
+    %arg0: tensor<1x?x?x2xf32, #stablehlo.bounds<?, 16, 16, ?>>,
+    %arg1: tensor<f32>)
+    -> tensor<1x?x?x2xf32, #stablehlo.bounds<?, 6, 6, ?>> {
+  %0 = "stablehlo.reduce_window"(%arg0, %arg1) ({
+  ^bb0(%arg2: tensor<f32>, %arg3: tensor<f32>):
+    %1 = stablehlo.add %arg2, %arg3 : tensor<f32>
+    "stablehlo.return"(%1) : (tensor<f32>) -> ()
+  }) {window_dilations = array<i64: 1, 2, 2, 1>,
+      window_dimensions = array<i64: 1, 3, 3, 1>,
+      window_strides = array<i64: 1, 2, 2, 1>}
+      : (tensor<1x?x?x2xf32, #stablehlo.bounds<?, 16, 16, ?>>, tensor<f32>)
+      -> tensor<1x?x?x2xf32, #stablehlo.bounds<?, 6, 6, ?>>
+  func.return %0 : tensor<1x?x?x2xf32, #stablehlo.bounds<?, 6, 6, ?>>
+}
+// CHECK: %[[EMPTY:.+]] = tensor.empty({{.+}}, {{.+}}) : tensor<1x?x?x2xf32, #stablehlo.bounds<?, 6, 6, ?>>
+// CHECK: %[[FILL:.+]] = linalg.fill {{.+}} outs(%[[EMPTY]] : tensor<1x?x?x2xf32, #stablehlo.bounds<?, 6, 6, ?>>) -> tensor<1x?x?x2xf32, #stablehlo.bounds<?, 6, 6, ?>>
+// CHECK: linalg.pooling_nhwc_sum {{.+}} outs(%[[FILL]] : tensor<1x?x?x2xf32, #stablehlo.bounds<?, 6, 6, ?>>) -> tensor<1x?x?x2xf32, #stablehlo.bounds<?, 6, 6, ?>>
+
+// -----
+
+// CHECK-LABEL: func @reduce_window_passthrough_reducer
+func.func @reduce_window_passthrough_reducer(
+    %arg0: tensor<1x4x4x1xf32>, %arg1: tensor<f32>) -> tensor<1x2x2x1xf32> {
+  %0 = "stablehlo.reduce_window"(%arg0, %arg1) ({
+  ^bb0(%arg2: tensor<f32>, %arg3: tensor<f32>):
+    "stablehlo.return"(%arg2) : (tensor<f32>) -> ()
+  }) {window_dimensions = array<i64: 1, 2, 2, 1>,
+      window_strides = array<i64: 1, 2, 2, 1>}
+      : (tensor<1x4x4x1xf32>, tensor<f32>) -> tensor<1x2x2x1xf32>
+  func.return %0 : tensor<1x2x2x1xf32>
+}
+// CHECK-NOT: linalg.pooling
+// CHECK:     linalg.generic
+
+// -----
+
+// CHECK-LABEL: func @reduce_window_captured_outer_block_args
+func.func @reduce_window_captured_outer_block_args(
+    %arg0: tensor<f32>, %arg1: tensor<f32>,
+    %arg2: tensor<1x4x4x1xf32>, %arg3: tensor<f32>) -> tensor<1x2x2x1xf32> {
+  %0 = "stablehlo.reduce_window"(%arg2, %arg3) ({
+  ^bb0(%lhs: tensor<f32>, %rhs: tensor<f32>):
+    %1 = stablehlo.add %arg0, %arg1 : tensor<f32>
+    "stablehlo.return"(%1) : (tensor<f32>) -> ()
+  }) {window_dimensions = array<i64: 1, 2, 2, 1>,
+      window_strides = array<i64: 1, 2, 2, 1>}
+      : (tensor<1x4x4x1xf32>, tensor<f32>) -> tensor<1x2x2x1xf32>
+  func.return %0 : tensor<1x2x2x1xf32>
+}
+// CHECK-NOT: linalg.pooling
+// CHECK:     linalg.generic
+
+// -----
+
+// CHECK-LABEL: func @reduce_window_variadic_argmax_nhwc
+func.func @reduce_window_variadic_argmax_nhwc(
+    %vals: tensor<1x4x4x1xf32>, %idxs: tensor<1x4x4x1xi32>,
+    %init_v: tensor<f32>, %init_i: tensor<i32>)
+    -> (tensor<1x2x2x1xf32>, tensor<1x2x2x1xi32>) {
+  %0:2 = "stablehlo.reduce_window"(%vals, %idxs, %init_v, %init_i) ({
+  ^bb0(%lv: tensor<f32>, %li: tensor<i32>, %rv: tensor<f32>, %ri: tensor<i32>):
+    %mx = stablehlo.maximum %lv, %rv : tensor<f32>
+    %ge = stablehlo.compare GE, %lv, %rv : (tensor<f32>, tensor<f32>) -> tensor<i1>
+    %si = stablehlo.select %ge, %li, %ri : tensor<i1>, tensor<i32>
+    "stablehlo.return"(%mx, %si) : (tensor<f32>, tensor<i32>) -> ()
+  }) {window_dimensions = array<i64: 1, 2, 2, 1>,
+      window_strides = array<i64: 1, 2, 2, 1>}
+      : (tensor<1x4x4x1xf32>, tensor<1x4x4x1xi32>, tensor<f32>, tensor<i32>)
+      -> (tensor<1x2x2x1xf32>, tensor<1x2x2x1xi32>)
+  func.return %0#0, %0#1 : tensor<1x2x2x1xf32>, tensor<1x2x2x1xi32>
+}
+// CHECK-NOT: linalg.pooling
+// CHECK:     linalg.generic {{.+}} outs({{.+}} : tensor<1x2x2x1xf32>, tensor<1x2x2x1xi32>)
+// CHECK:     -> (tensor<1x2x2x1xf32>, tensor<1x2x2x1xi32>)
+
+// -----
+
+// CHECK-LABEL: func @reduce_window_variadic_dynamic_generic_unconverted
+func.func @reduce_window_variadic_dynamic_generic_unconverted(
+    %a: tensor<?xf32>, %b: tensor<?xi32>,
+    %ia: tensor<f32>, %ib: tensor<i32>) -> (tensor<2xf32>, tensor<?xi32>) {
+  %0:2 = "stablehlo.reduce_window"(%a, %b, %ia, %ib) ({
+  ^bb0(%la: tensor<f32>, %lb: tensor<i32>, %ra: tensor<f32>, %rb: tensor<i32>):
+    %sa = stablehlo.add %la, %ra : tensor<f32>
+    %sb = stablehlo.add %lb, %rb : tensor<i32>
+    "stablehlo.return"(%sa, %sb) : (tensor<f32>, tensor<i32>) -> ()
+  }) {window_dimensions = array<i64: 2>,
+      window_strides = array<i64: 2>}
+      : (tensor<?xf32>, tensor<?xi32>, tensor<f32>, tensor<i32>)
+      -> (tensor<2xf32>, tensor<?xi32>)
+  func.return %0#0, %0#1 : tensor<2xf32>, tensor<?xi32>
+}
+// CHECK-NOT: stablehlo.broadcast
+// CHECK-NOT: linalg.generic
+// CHECK:     stablehlo.reduce_window
