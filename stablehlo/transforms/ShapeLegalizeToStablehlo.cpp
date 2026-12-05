@@ -13,14 +13,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ==============================================================================*/
 
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <utility>
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
-#include "llvm/ADT/SmallVectorExtras.h"
+#include "llvm/Support/MathExtras.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Shape/IR/Shape.h"
@@ -53,8 +52,16 @@ namespace stablehlo {
 namespace {
 
 bool isShapedOfI32(Value value) {
-  auto type = dyn_cast<ShapedType>(value.getType());
-  return type && type.getElementType().isInteger(32);
+  auto type = dyn_cast<RankedTensorType>(value.getType());
+  return type && !type.getEncoding() &&
+         type.getElementType().isSignlessInteger(32);
+}
+
+bool isStablehloSignlessIntOrPred(Type type) {
+  auto intType = dyn_cast<IntegerType>(type);
+  if (!intType || !intType.isSignless()) return false;
+  unsigned w = intType.getWidth();
+  return w == 1 || w == 2 || w == 4 || w == 8 || w == 16 || w == 32 || w == 64;
 }
 
 // Cast from index-based shape representation used in the Shape dialect to the
@@ -69,9 +76,9 @@ Value castToI32(PatternRewriter& rewriter, Location loc, Value value) {
   Type resultType;
   if (value.getType().isIndex())
     resultType = RankedTensorType::get({}, rewriter.getI32Type());
-  if (auto valueType = dyn_cast<ShapedType>(value.getType())) {
-    if (!valueType.hasStaticShape()) return {};
-    if (valueType.getElementType().isInteger(32)) return value;
+  if (auto valueType = dyn_cast<RankedTensorType>(value.getType())) {
+    if (!valueType.hasStaticShape() || valueType.getEncoding()) return {};
+    if (valueType.getElementType().isSignlessInteger(32)) return value;
     if (valueType.getElementType().isIndex())
       resultType =
           RankedTensorType::get(valueType.getShape(), rewriter.getI32Type());
@@ -96,13 +103,17 @@ bool isIndexOrShapedOfIndex(Value value) {
 // There is no convenient op that can express this, so we're using
 // unrealized_conversion_cast (with the idea that all these casts will
 // annihilate at the end of the pass).
-Value castToIndex(PatternRewriter& rewriter, Location loc, Value value) {
+Value castToIndex(PatternRewriter& rewriter, Location loc, Value value,
+                  bool forceTensor = false) {
   Type resultType;
-  if (value.getType().isIndex()) return value;
-  if (auto valueType = dyn_cast<ShapedType>(value.getType())) {
-    if (!valueType.hasStaticShape()) return {};
-    if (valueType.getElementType().isInteger(32)) {
-      if (valueType.getRank() == 0) {
+  if (value.getType().isIndex()) {
+    if (!forceTensor) return value;
+    resultType = RankedTensorType::get({}, rewriter.getIndexType());
+  }
+  if (auto valueType = dyn_cast<RankedTensorType>(value.getType())) {
+    if (!valueType.hasStaticShape() || valueType.getEncoding()) return {};
+    if (valueType.getElementType().isSignlessInteger(32)) {
+      if (valueType.getRank() == 0 && !forceTensor) {
         resultType = rewriter.getIndexType();
       } else {
         resultType = RankedTensorType::get(valueType.getShape(),
@@ -125,6 +136,7 @@ Value maybeCastToIndex(Value result, Value value, PatternRewriter& rewriter) {
 Value convertToConstantOrI32Cast(Value value, PatternRewriter& rewriter) {
   if (auto constIndex =
           dyn_cast_or_null<arith::ConstantIndexOp>(value.getDefiningOp())) {
+    if (!llvm::isInt<32>(constIndex.value())) return {};
     return ConstantOp::create(
         rewriter, value.getLoc(),
         DenseIntElementsAttr::get<int32_t>(
@@ -143,7 +155,11 @@ struct ConvertNumElementsOpPattern
     // This will error out if shape is !shape.shape.
     auto shapeI32 = castToI32(rewriter, op.getLoc(), op.getShape());
     if (!shapeI32) return rewriter.notifyMatchFailure(op, "cast to i32 failed");
-    auto rank = cast<ShapedType>(shapeI32.getType()).getNumElements();
+    auto shapeType = cast<RankedTensorType>(shapeI32.getType());
+    if (shapeType.getRank() != 1) {
+      return rewriter.notifyMatchFailure(op, "expected 1D shape tensor");
+    }
+    int64_t rank = shapeType.getNumElements();
 
     // Compute the product of the individual dimension sizes.
     // Using this representation instead of ReduceOp because it is more
@@ -154,7 +170,7 @@ struct ConvertNumElementsOpPattern
     Value resultI32 = ConstantOp::create(
         rewriter, op.getLoc(),
         DenseIntElementsAttr::get<int32_t>(resultI32Type, 1));
-    for (auto i = 0; i < rank; ++i) {
+    for (int64_t i = 0; i < rank; ++i) {
       auto sizeI32x1 = SliceOp::create(rewriter, op.getLoc(), shapeI32,
                                        rewriter.getDenseI64ArrayAttr(i),
                                        rewriter.getDenseI64ArrayAttr(i + 1),
@@ -188,7 +204,11 @@ struct ConvertShapeOfOpPattern : public OpRewritePattern<shape::ShapeOfOp> {
     Value shapeI32;
     if (operandType.getRank() > 0) {
       SmallVector<Value> sizesI32x1;
-      for (auto i = 0; i < operandType.getRank(); ++i) {
+      for (int64_t i = 0; i < operandType.getRank(); ++i) {
+        if (!operandType.isDynamicDim(i) &&
+            !llvm::isInt<32>(operandType.getDimSize(i))) {
+          return rewriter.notifyMatchFailure(op, "dimension overflows i32");
+        }
         auto sizeI32 =
             GetDimensionSizeOp::create(rewriter, op.getLoc(), op.getArg(), i);
         auto sizeI32x1 = ReshapeOp::create(
@@ -222,13 +242,20 @@ struct ConvertConstShapeOpPattern
   LogicalResult matchAndRewrite(shape::ConstShapeOp op,
                                 PatternRewriter& rewriter) const override {
     auto operandType = dyn_cast<RankedTensorType>(op.getType());
-    if (!operandType)
-      return rewriter.notifyMatchFailure(op, "expected ranked operand");
-
-    auto shape = llvm::map_to_vector(
-        op.getShape().getValues<int64_t>(),
-        [](int64_t val) { return static_cast<int32_t>(val); });
-
+    if (!operandType || !operandType.hasStaticShape() ||
+        operandType.getRank() != 1 || operandType.getEncoding()) {
+      return rewriter.notifyMatchFailure(op, "expected static 1D operand");
+    }
+    SmallVector<int32_t> shape;
+    for (int64_t val : op.getShape().getValues<int64_t>()) {
+      if (!llvm::isInt<32>(val)) {
+        return rewriter.notifyMatchFailure(op, "dimension overflows i32");
+      }
+      shape.push_back(static_cast<int32_t>(val));
+    }
+    if (static_cast<int64_t>(shape.size()) != operandType.getDimSize(0)) {
+      return rewriter.notifyMatchFailure(op, "mismatched shape extent count");
+    }
     auto newConst = ConstantOp::create(
         rewriter, op.getLoc(),
         DenseElementsAttr::get(
@@ -236,6 +263,9 @@ struct ConvertConstShapeOpPattern
                                   rewriter.getI32Type()),
             ArrayRef(shape)));
     auto newConstIndex = castToIndex(rewriter, op.getLoc(), newConst);
+    if (!newConstIndex || newConstIndex.getType() != op.getType()) {
+      return rewriter.notifyMatchFailure(op, "cast to index failed");
+    }
     rewriter.replaceOp(op, newConstIndex);
     return success();
   }
@@ -246,50 +276,72 @@ struct ConvertIndexCastOpPattern : public OpRewritePattern<arith::IndexCastOp> {
   LogicalResult matchAndRewrite(arith::IndexCastOp op,
                                 PatternRewriter& rewriter) const override {
     Value result = op.getIn();
-    if (isIndexOrShapedOfIndex(op.getIn()) &&
-        !isa<ShapedType>(op.getIn().getType())) {
-      // Handle a special case where index is cast to something other than i32.
-      // In practice this is only index -> i64.
-      // This is converted to the following sequence:
-      //   unrealized_conversion_cast index -> tensor<i32>
-      //   stablehlo.convert tensor<i32> -> tensor<i64>
-      //   unrealized_conversion_cast tensor<i64> -> i64
-      result = castToI32(rewriter, op.getLoc(), result);
-      if (!op.getOut().getType().isInteger(32)) {
-        result = ConvertOp::create(rewriter, op.getLoc(), result,
-                                   op.getOut().getType());
+    Type inType = result.getType();
+    Type outType = op.getOut().getType();
+    if (inType.isIndex() && !isa<ShapedType>(outType)) {
+      if (!isStablehloSignlessIntOrPred(outType)) {
+        return rewriter.notifyMatchFailure(op, "unsupported output int type");
       }
-      rewriter.replaceOp(
-          op, UnrealizedConversionCastOp::create(
-                  rewriter, op.getLoc(), op.getOut().getType(), result));
+      if (auto cst =
+              dyn_cast_or_null<arith::ConstantIndexOp>(result.getDefiningOp());
+          cst && !llvm::isInt<32>(cst.value())) {
+        return rewriter.notifyMatchFailure(op, "index constant overflows i32");
+      }
+      result = castToI32(rewriter, op.getLoc(), result);
+      if (outType.isSignlessInteger(1)) {
+        Value one = ConstantOp::create(
+            rewriter, op.getLoc(),
+            DenseIntElementsAttr::get<int32_t>(
+                RankedTensorType::get({}, rewriter.getI32Type()), 1));
+        result = AndOp::create(rewriter, op.getLoc(), result, one);
+      }
+      if (!outType.isSignlessInteger(32)) {
+        result = ConvertOp::create(rewriter, op.getLoc(), result, outType);
+      }
+      rewriter.replaceOp(op, UnrealizedConversionCastOp::create(
+                                 rewriter, op.getLoc(), outType, result));
       return success();
     }
-    if (!isa<ShapedType>(op.getIn().getType()) &&
-        isIndexOrShapedOfIndex(op.getOut())) {
-      // Handle a special case of i32 -> index.
-      // This is converted to the following sequence:
-      //   unrealized_conversion_cast i32 -> tensor<i32>
-      //   unrealized_conversion_cast tensor<i32> -> index
-      result = UnrealizedConversionCastOp::create(
-                   rewriter, op.getLoc(),
-                   RankedTensorType::get({}, result.getType()), result)
-                   .getResult(0);
-      rewriter.replaceOp(
-          op, UnrealizedConversionCastOp::create(
-                  rewriter, op.getLoc(), op.getOut().getType(), result));
+    if (!isa<ShapedType>(inType) && outType.isIndex()) {
+      if (!isStablehloSignlessIntOrPred(inType)) {
+        return rewriter.notifyMatchFailure(op, "unsupported input int type");
+      }
+      if (auto cst =
+              dyn_cast_or_null<arith::ConstantIntOp>(result.getDefiningOp());
+          cst && !llvm::isInt<32>(cst.value())) {
+        return rewriter.notifyMatchFailure(op, "int constant overflows i32");
+      }
+      result =
+          UnrealizedConversionCastOp::create(
+              rewriter, op.getLoc(), RankedTensorType::get({}, inType), result)
+              .getResult(0);
+      if (!inType.isSignlessInteger(32)) {
+        result = ConvertOp::create(rewriter, op.getLoc(), result,
+                                   rewriter.getI32Type());
+        if (inType.isSignlessInteger(1)) {
+          result = NegOp::create(rewriter, op.getLoc(), result);
+        }
+      }
+      rewriter.replaceOp(op, UnrealizedConversionCastOp::create(
+                                 rewriter, op.getLoc(), outType, result));
       return success();
     }
 
     if (isIndexOrShapedOfIndex(result)) {
       result = castToI32(rewriter, op.getLoc(), result);
+      if (!result) return rewriter.notifyMatchFailure(op, "cast to i32 failed");
     } else if (!isShapedOfI32(result)) {
       return rewriter.notifyMatchFailure(op,
                                          "expected input with index/i32 style");
     }
 
     if (isIndexOrShapedOfIndex(op.getOut())) {
-      result = castToIndex(rewriter, op.getLoc(), result);
-    } else if (!isShapedOfI32(op.getOut())) {
+      result = castToIndex(rewriter, op.getLoc(), result,
+                           /*forceTensor=*/isa<RankedTensorType>(outType));
+      if (!result || result.getType() != outType) {
+        return rewriter.notifyMatchFailure(op, "cast to index failed");
+      }
+    } else if (!isShapedOfI32(op.getOut()) || result.getType() != outType) {
       return rewriter.notifyMatchFailure(
           op, "expected output with index/i32 style");
     }
@@ -310,8 +362,13 @@ struct ConvertMulIOpPattern : public OpRewritePattern<arith::MulIOp> {
     }
     Value lhs = convertToConstantOrI32Cast(op.getLhs(), rewriter);
     Value rhs = convertToConstantOrI32Cast(op.getRhs(), rewriter);
+    if (!lhs || !rhs) return failure();
     Value result = MulOp::create(rewriter, op.getLoc(), lhs, rhs);
-    rewriter.replaceOp(op, castToIndex(rewriter, op.getLoc(), result));
+    Value indexResult =
+        castToIndex(rewriter, op.getLoc(), result,
+                    /*forceTensor=*/isa<RankedTensorType>(op.getType()));
+    if (!indexResult || indexResult.getType() != op.getType()) return failure();
+    rewriter.replaceOp(op, indexResult);
     return success();
   }
 };
@@ -342,7 +399,10 @@ struct ConvertShapeBroadcastOpPattern
     if (!shape1 || !shape2) return failure();
     auto tensorType1 = dyn_cast<RankedTensorType>(shape1.getType());
     auto tensorType2 = dyn_cast<RankedTensorType>(shape2.getType());
-    if (!tensorType1 || !tensorType2) return failure();
+    if (!tensorType1 || !tensorType2 || tensorType1.getRank() != 1 ||
+        tensorType2.getRank() != 1) {
+      return failure();
+    }
 
     // If the two operand shapes are of different sizes, the smaller one is
     // padded with 1's from the left.
@@ -356,17 +416,19 @@ struct ConvertShapeBroadcastOpPattern
                       tensorType1.getDimSize(0) - tensorType2.getDimSize(0));
     }
 
-    // By definition, broadcasted dims are:
-    //   result[i] = lhs[i] if lhs[i] == rhs[i]
-    //             = lhs[i] if rhs[i] == 1
-    //             = rhs[i] if lhs[i] == 1
-    //
-    // We assume that there is shape.cstr_broadcastable check done elsewhere to
-    // make sure the shapes are broadcastable, then we can calculate broadcast
-    // result simply using MaxOp. In case the shapes are not broadcastable, the
-    // result extent tensor is undefined according to spec. So this
-    // implementation is technically correct.
-    auto broadcasted = MaxOp::create(rewriter, op->getLoc(), shape1, shape2);
+    // Assuming broadcastable shapes, each extent is rhs[i] when lhs[i] == 1 and
+    // lhs[i] otherwise, preserving zero extents paired with unit extents.
+    auto broadcastedType = cast<RankedTensorType>(shape1.getType());
+    Value broadcasted = shape1;
+    if (broadcastedType.getDimSize(0) > 0) {
+      Value ones = ConstantOp::create(
+          rewriter, op.getLoc(),
+          DenseIntElementsAttr::get<int32_t>(broadcastedType, 1));
+      Value lhsIsOne = CompareOp::create(rewriter, op.getLoc(), shape1, ones,
+                                         ComparisonDirection::EQ);
+      broadcasted =
+          SelectOp::create(rewriter, op.getLoc(), lhsIsOne, shape2, shape1);
+    }
 
     auto broadcastedIndex = castToIndex(rewriter, op.getLoc(), broadcasted);
     if (!broadcastedIndex || broadcastedIndex.getType() != op.getType())
@@ -380,14 +442,18 @@ struct ConvertTensorDimPattern : public OpRewritePattern<tensor::DimOp> {
   using OpRewritePattern::OpRewritePattern;
   LogicalResult matchAndRewrite(tensor::DimOp op,
                                 PatternRewriter& rewriter) const override {
-    // We only support getting static index.
+    auto sourceType = dyn_cast<RankedTensorType>(op.getSource().getType());
     auto constIndex =
         dyn_cast_or_null<arith::ConstantIndexOp>(op.getIndex().getDefiningOp());
-    if (!constIndex)
-      return rewriter.notifyMatchFailure(op, "expected constant index op");
-
+    if (!sourceType || !constIndex) return failure();
+    int64_t dimIdx = constIndex.value();
+    if (dimIdx < 0 || dimIdx >= sourceType.getRank() ||
+        (!sourceType.isDynamicDim(dimIdx) &&
+         !llvm::isInt<32>(sourceType.getDimSize(dimIdx)))) {
+      return rewriter.notifyMatchFailure(op, "dimension out of range");
+    }
     auto dim = GetDimensionSizeOp::create(rewriter, op->getLoc(),
-                                          op.getSource(), constIndex.value());
+                                          op.getSource(), dimIdx);
     auto dimIndex = castToIndex(rewriter, op.getLoc(), dim);
     rewriter.replaceOp(op, dimIndex);
     return success();
@@ -409,14 +475,17 @@ struct ConvertTensorExtractPattern
         return rewriter.notifyMatchFailure(op, "expected constant index op");
 
       // Check if the index is out of range.
-      int idx = indices.size();
-      if (tensorType.isDynamicDim(idx) ||
-          constIndex.value() >= tensorType.getDimSize(idx))
+      int64_t idx = indices.size();
+      int64_t val = constIndex.value();
+      if (tensorType.isDynamicDim(idx) || val < 0 ||
+          val >= tensorType.getDimSize(idx)) {
         return rewriter.notifyMatchFailure(op, "index out of range");
+      }
 
-      indices.push_back(constIndex.value());
+      indices.push_back(val);
     }
     auto input = castToI32(rewriter, op.getLoc(), op.getTensor());
+    if (!input) return rewriter.notifyMatchFailure(op, "cast to i32 failed");
     auto startIndices = rewriter.getDenseI64ArrayAttr(indices);
     for (auto& index : indices) {
       index += 1;
@@ -452,14 +521,15 @@ struct ConvertTensorFromElementsPattern
   LogicalResult matchAndRewrite(tensor::FromElementsOp op,
                                 PatternRewriter& rewriter) const override {
     auto tensorType = dyn_cast_or_null<RankedTensorType>(op.getType());
-    if (!tensorType)
-      return rewriter.notifyMatchFailure(op, "expected constant index op");
+    if (!tensorType || !tensorType.hasStaticShape() ||
+        tensorType.getEncoding()) {
+      return rewriter.notifyMatchFailure(op, "expected static tensor");
+    }
 
     if (tensorType.getRank() == 0) {
-      // Handle the special cast of scalar element type to 0-D tensor, i.e.
-      //   tensor.from_elements i64 -> tensor<i64>
-      // This is converted to unrealized_conversion_cast i64 -> tensor<i64>,
-      // which is later cancelled with previous unrealized_conversion_cast op.
+      if (op.getElements().size() != 1) {
+        return rewriter.notifyMatchFailure(op, "expected single element");
+      }
       rewriter.replaceOp(
           op, UnrealizedConversionCastOp::create(
                   rewriter, op.getLoc(), op.getType(), op.getElements()[0]));
@@ -471,24 +541,39 @@ struct ConvertTensorFromElementsPattern
     if (tensorType.getRank() != 1) return failure();
     if (!isIndexOrShapedOfIndex(op.getResult())) return failure();
 
-    SmallVector<Value> elementI32x1;
-    for (size_t i = 0; i < op.getElements().size(); ++i) {
-      if (auto constIndex = dyn_cast_or_null<arith::ConstantIndexOp>(
-              op.getElements()[i].getDefiningOp())) {
-        elementI32x1.push_back(ConstantOp::create(
-            rewriter, op.getLoc(),
-            DenseIntElementsAttr::get<int32_t>(
-                RankedTensorType::get({1}, rewriter.getI32Type()),
-                static_cast<int32_t>(constIndex.value()))));
-      } else {
-        elementI32x1.push_back(ReshapeOp::create(
-            rewriter, op.getLoc(),
-            RankedTensorType::get({1}, rewriter.getI32Type()),
-            castToI32(rewriter, op->getLoc(), op.getElements()[i])));
+    Value tensorI32;
+    if (op.getElements().empty()) {
+      tensorI32 = ConstantOp::create(
+          rewriter, op.getLoc(),
+          DenseElementsAttr::get(
+              RankedTensorType::get({0}, rewriter.getI32Type()),
+              ArrayRef<Attribute>()));
+    } else {
+      SmallVector<Value> elementI32x1;
+      for (Value element : op.getElements()) {
+        if (auto constIndex = dyn_cast_or_null<arith::ConstantIndexOp>(
+                element.getDefiningOp())) {
+          if (!llvm::isInt<32>(constIndex.value())) {
+            return rewriter.notifyMatchFailure(op, "element overflows i32");
+          }
+          elementI32x1.push_back(ConstantOp::create(
+              rewriter, op.getLoc(),
+              DenseIntElementsAttr::get<int32_t>(
+                  RankedTensorType::get({1}, rewriter.getI32Type()),
+                  static_cast<int32_t>(constIndex.value()))));
+        } else {
+          Value elemI32 = castToI32(rewriter, op->getLoc(), element);
+          if (!elemI32) {
+            return rewriter.notifyMatchFailure(op, "cast to i32 failed");
+          }
+          elementI32x1.push_back(ReshapeOp::create(
+              rewriter, op.getLoc(),
+              RankedTensorType::get({1}, rewriter.getI32Type()), elemI32));
+        }
       }
+      tensorI32 = ConcatenateOp::create(rewriter, op.getLoc(), elementI32x1,
+                                        /*dimension=*/0);
     }
-    Value tensorI32 = ConcatenateOp::create(rewriter, op.getLoc(), elementI32x1,
-                                            /*dimension=*/0);
 
     tensorI32 = maybeCastToIndex(op.getResult(), tensorI32, rewriter);
     if (!tensorI32 || tensorI32.getType() != op.getType())
@@ -513,15 +598,19 @@ struct CastOperandsPattern : public OpRewritePattern<OpType> {
     SmallVector<Value> operandsI32;
     for (auto operand : op->getOperands()) {
       if (isIndexOrShapedOfIndex(operand)) {
-        operandsI32.push_back(castToI32(rewriter, op.getLoc(), operand));
+        Value castOperand = castToI32(rewriter, op.getLoc(), operand);
+        if (!castOperand) {
+          return rewriter.notifyMatchFailure(op, "cast to i32 failed");
+        }
+        operandsI32.push_back(castOperand);
       } else {
         operandsI32.push_back(operand);
       }
     }
 
-    rewriter.replaceOpWithNewOp<OpType>(op, op->getResultTypes(), operandsI32,
-                                        typename OpType::Properties{},
-                                        op->getAttrs());
+    rewriter.replaceOpWithNewOp<OpType>(
+        op, op->getResultTypes(), operandsI32, op.getProperties(),
+        op->getDiscardableAttrDictionary().getValue());
     return success();
   }
 };
