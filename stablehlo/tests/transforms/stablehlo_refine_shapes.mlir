@@ -609,6 +609,19 @@ func.func @refine_bitcast_convert_same_bitwidth() -> tensor<?x?x0xf32> {
 
 // -----
 
+// CHECK-LABEL: func @refine_bitcast_convert_quantized_storage_width
+func.func @refine_bitcast_convert_quantized_storage_width(
+    %arg0: tensor<4xi8>, %arg1: tensor<4x!quant.uniform<i8:f32, 1.0>>)
+    -> (tensor<?x!quant.uniform<i8:f32, 1.0>>, tensor<?xi8>) {
+  // CHECK: stablehlo.bitcast_convert{{.*}} -> tensor<4x!quant.uniform<i8:f32,
+  %0 = stablehlo.bitcast_convert %arg0 : (tensor<4xi8>) -> tensor<?x!quant.uniform<i8:f32, 1.0>>
+  // CHECK: stablehlo.bitcast_convert{{.*}} -> tensor<4xi8>
+  %1 = stablehlo.bitcast_convert %arg1 : (tensor<4x!quant.uniform<i8:f32, 1.0>>) -> tensor<?xi8>
+  return %0, %1 : tensor<?x!quant.uniform<i8:f32, 1.0>>, tensor<?xi8>
+}
+
+// -----
+
 // CHECK-LABEL: module @refine_call
 module @refine_call {
   func.func @main(%arg1: tensor<4xf32>) -> tensor<?xf32> {
