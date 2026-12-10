@@ -619,11 +619,8 @@ struct RefineBitcastConvertOpPattern
     // This complicates the logic quite a bit and is not needed to pass the
     // current tests, so we leave this for future work.
     auto resultType = op.getType();
-    auto getBitWidthFn = [](ShapedType type) {
-      return hlo::getBitWidth(type.getElementType());
-    };
-
-    if (getBitWidthFn(operandType) != getBitWidthFn(resultType))
+    if (hlo::getBitWidth(operandType.getElementType()) !=
+        hlo::getBitWidth(resultType.getElementType()))
       return rewriter.notifyMatchFailure(op, "unsupported bit width");
 
     return refineReturnShape(rewriter, op, operandType.getShape());

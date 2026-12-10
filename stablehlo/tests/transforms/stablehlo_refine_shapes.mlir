@@ -613,11 +613,21 @@ func.func @refine_bitcast_convert_same_bitwidth() -> tensor<?x?x0xf32> {
 func.func @refine_bitcast_convert_quantized_storage_width(
     %arg0: tensor<4xi8>, %arg1: tensor<4x!quant.uniform<i8:f32, 1.0>>)
     -> (tensor<?x!quant.uniform<i8:f32, 1.0>>, tensor<?xi8>) {
-  // CHECK: stablehlo.bitcast_convert{{.*}} -> tensor<4x!quant.uniform<i8:f32,
+  // CHECK: stablehlo.bitcast_convert{{.*}} -> tensor<4x!quant.uniform<i8:f32, 1.000000e+00>>
   %0 = stablehlo.bitcast_convert %arg0 : (tensor<4xi8>) -> tensor<?x!quant.uniform<i8:f32, 1.0>>
   // CHECK: stablehlo.bitcast_convert{{.*}} -> tensor<4xi8>
   %1 = stablehlo.bitcast_convert %arg1 : (tensor<4x!quant.uniform<i8:f32, 1.0>>) -> tensor<?xi8>
   return %0, %1 : tensor<?x!quant.uniform<i8:f32, 1.0>>, tensor<?xi8>
+}
+
+// -----
+
+// CHECK-LABEL: func @refine_bitcast_convert_quantized_different_bitwidths
+func.func @refine_bitcast_convert_quantized_different_bitwidths(
+    %arg0: tensor<4xi32>) -> tensor<?x?x!quant.uniform<i8:f32, 1.0>> {
+  // CHECK: stablehlo.bitcast_convert{{.*}} -> tensor<?x?x!quant.uniform<i8:f32, 1.000000e+00>>
+  %0 = stablehlo.bitcast_convert %arg0 : (tensor<4xi32>) -> tensor<?x?x!quant.uniform<i8:f32, 1.0>>
+  return %0 : tensor<?x?x!quant.uniform<i8:f32, 1.0>>
 }
 
 // -----
