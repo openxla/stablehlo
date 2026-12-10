@@ -118,7 +118,9 @@ LogicalResult refineValues(PatternRewriter& rewriter, Operation* op,
       // verification of the op.
       if (isa<chlo::ChloDialect, StablehloDialect>(user->getDialect()))
         continue;
-      if (user->getDialect()->getNamespace() == "sdy") continue;
+      if (user->getDialect()->getNamespace() == "sdy" ||
+          user->getDialect()->getNamespace() == "mpmd")
+        continue;
 
       // Simply changing operand type of `func.return` won't work because
       // that won't update the FunctionType of the enclosing `func.func`.
