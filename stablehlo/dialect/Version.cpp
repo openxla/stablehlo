@@ -26,31 +26,33 @@ limitations under the License.
 #include "llvm/Support/raw_ostream.h"
 #include "mlir/IR/Diagnostics.h"
 #include "mlir/Support/LLVM.h"
+#include "mlir/Support/LogicalResult.h"
 
 namespace mlir {
 namespace vhlo {
 namespace {
-// Helper function for number to string.
-// Precondition that numRef is a valid decimal digit.
-static int64_t parseNumber(llvm::StringRef numRef) {
+// Helper function for string to number.
+// Returns failure if numRef cannot be parsed as a 64-bit signed decimal
+// integer.
+FailureOr<int64_t> parseNumber(llvm::StringRef numRef) {
   int64_t num;
-  if (numRef.getAsInteger(/*radix=*/10, num)) {
-    llvm::report_fatal_error("failed to parse version number");
-  }
+  if (numRef.getAsInteger(/*radix=*/10, num)) return failure();
   return num;
 }
 
 /// Validate version argument is `#.#.#` (ex: 0.9.0, 0.99.0, 1.2.3)
-/// Returns the vector of 3 matches (major, minor, patch) if successful,
+/// Returns the array of 3 matches (major, minor, patch) if successful,
 /// else returns failure.
-static FailureOr<std::array<int64_t, 3>> extractVersionNumbers(
+FailureOr<std::array<int64_t, 3>> extractVersionNumbers(
     llvm::StringRef versionRef) {
   llvm::Regex versionRegex("^([0-9]+)\\.([0-9]+)\\.([0-9]+)$");
   llvm::SmallVector<llvm::StringRef> matches;
   if (!versionRegex.match(versionRef, &matches)) return failure();
-  return std::array<int64_t, 3>{parseNumber(matches[1]),
-                                parseNumber(matches[2]),
-                                parseNumber(matches[3])};
+  auto major = parseNumber(matches[1]);
+  auto minor = parseNumber(matches[2]);
+  auto patch = parseNumber(matches[3]);
+  if (failed(major) || failed(minor) || failed(patch)) return failure();
+  return std::array<int64_t, 3>{*major, *minor, *patch};
 }
 
 }  // namespace
