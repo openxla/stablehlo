@@ -813,6 +813,20 @@ module @refine_call_recursive {
 
 // -----
 
+module @recursive_decomposition {
+  func.func @main() -> tensor<i32> {
+    %0 = stablehlo.composite "test.recursive" {decomposition = @recursive} : () -> tensor<i32>
+    return %0 : tensor<i32>
+  }
+  // expected-error@+1 {{Function recursive is being refined recursively}}
+  func.func private @recursive() -> tensor<i32> {
+    %0 = stablehlo.composite "test.recursive" {decomposition = @recursive} : () -> tensor<i32>
+    return %0 : tensor<i32>
+  }
+}
+
+// -----
+
 module @refine_call_main_argument_unranked {
   // CHECK-LABEL: func.func public @main(%arg0: tensor<*xi32>) -> tensor<*xi32>
   func.func public @main(%arg0: tensor<*xi32>) -> tensor<*xi32> {

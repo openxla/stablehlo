@@ -69,6 +69,14 @@ namespace stablehlo {
 #define GEN_PASS_DEF_STABLEHLOREFINESHAPESPASS
 #include "stablehlo/transforms/Passes.h.inc"
 
+// StableHLO, CHLO and SDY accept more specific operand types. Calls and
+// returns have dedicated patterns to propagate refinements across functions.
+static bool supportsRefinement(Operation* user) {
+  return isa<chlo::ChloDialect, StablehloDialect>(user->getDialect()) ||
+         user->getDialect()->getNamespace() == "sdy" ||
+         isa<func::ReturnOp, func::CallOp>(user);
+}
+
 LogicalResult refineValues(PatternRewriter& rewriter, Operation* op,
                            ValueRange values, TypeRange types) {
   if (values.size() != types.size()) {
@@ -113,22 +121,7 @@ LogicalResult refineValues(PatternRewriter& rewriter, Operation* op,
     // Check whether the users of this value are ready for the type of the
     // value to be refined.
     for (Operation* user : value.getUsers()) {
-      // CHLO and StableHLO ops are designed to support type refinements of
-      // their operands and results. Any operand type in these ops can change
-      // within what's supported by `inferMostSpecificType` without breaking
-      // verification of the op.
-      if (isa<chlo::ChloDialect, StablehloDialect>(user->getDialect()))
-        continue;
-      if (user->getDialect()->getNamespace() == "sdy") continue;
-
-      // Simply changing operand type of `func.return` won't work because
-      // that won't update the FunctionType of the enclosing `func.func`.
-      if (isa<func::ReturnOp>(user)) continue;
-      if (isa<func::CallOp>(user)) continue;
-
-      // Unlike in TensorFlow's type inference pass, here we work only with
-      // allowlisted ops to focus our support on well-defined semantics of
-      // StableHLO programs.
+      if (supportsRefinement(user)) continue;
       return rewriter.notifyMatchFailure(op, [&](Diagnostic& diag) {
         diag << "unsupported refinement: tried to refine " << value.getType()
              << " to " << refinedType << " for user " << user;
@@ -444,9 +437,8 @@ class RefineShapeState {
       std::optional<AdditionalShapeRefinementPatternsFn> additionalPatternsFn)
       : functionEffects(entryFunction),
         additionalPatternsFn(additionalPatternsFn) {
-    // An ordinary call may be refined before a composite using the same
-    // function. Save shared decompositions before any call can specialize their
-    // bodies or remove their dimension arguments.
+    // Save the original body before ordinary calls can drop dimension
+    // arguments or a single composite can refine its operands in stages.
     auto module = entryFunction->getParentOfType<ModuleOp>();
     if (!module) {
       return;
@@ -457,11 +449,7 @@ class RefineShapeState {
       if (!callee || decompositionTemplates.contains(callee)) {
         return;
       }
-      auto uses = SymbolTable::getSymbolUses(callee, module);
-      if (!uses || !llvm::hasSingleElement(*uses) ||
-          uses->begin()->getUser() != op.getOperation()) {
-        decompositionTemplates.try_emplace(callee, callee.clone());
-      }
+      decompositionTemplates.try_emplace(callee, callee.clone());
     });
   }
 
@@ -582,25 +570,36 @@ class RefineShapeState {
       }
     }
 
-    // If the callee's argument types already match the composite's operand
-    // types and all callee result types are already static, the callee was
-    // specialized in a previous pass. Reuse it directly to keep the pass
-    // idempotent.
+    // Cloning an enclosing decomposition can add users during refinement.
+    auto uses = SymbolTable::getSymbolUses(callee, module);
+    bool hasCall = !uses || llvm::any_of(*uses, [](const auto& use) {
+      return isa<func::CallOp>(use.getUser());
+    });
+
+    // Static results alone do not imply that dimension constants have
+    // propagated through the body. A call can also drop those arguments.
+    auto isStatic = [](Type t) {
+      auto shaped = dyn_cast<ShapedType>(t);
+      return !shaped || shaped.hasStaticShape();
+    };
+    auto constantUnused = [](auto pair) {
+      auto [arg, constant] = pair;
+      return !constant || arg.use_empty();
+    };
     bool calleeAlreadyRefined =
-        llvm::equal(callee.getArgumentTypes(), argumentTypes) &&
-        llvm::all_of(callee.getResultTypes(), [](Type t) {
-          auto shaped = dyn_cast<ShapedType>(t);
-          return !shaped || shaped.hasStaticShape();
-        });
+        !hasCall && llvm::equal(callee.getArgumentTypes(), argumentTypes) &&
+        llvm::all_of(callee.getResultTypes(), isStatic) &&
+        llvm::all_of(llvm::zip(callee.getArguments(), constants),
+                     constantUnused);
     if (calleeAlreadyRefined) {
       specializations.push_back({argumentTypes, constants, callee});
       return callee;
     }
 
-    // Preserve other composites and ordinary calls that use this function.
-    auto savedTemplate = decompositionTemplates.find(original);
-    if (savedTemplate != decompositionTemplates.end()) {
-      callee = savedTemplate->second.get().clone();
+    // Only the first specialization of a single-use function is safe in place.
+    if (!specializations.empty() || !uses || !llvm::hasSingleElement(*uses) ||
+        uses->begin()->getUser() != op.getOperation()) {
+      callee = decompositionTemplates.find(original)->second.get().clone();
       callee.setSymName((original.getName() + ".refined").str());
       callee.setPrivate();
       SymbolTable(module).insert(callee);
@@ -856,6 +855,14 @@ struct RefineCompositeOpPattern : public OpRewritePattern<CompositeOp> {
 
   LogicalResult matchAndRewrite(CompositeOp op,
                                 PatternRewriter& rewriter) const override {
+    // Avoid specializing a function whose new signature cannot be used.
+    for (Value result : op.getResults()) {
+      auto type = dyn_cast<ShapedType>(result.getType());
+      if (type && !type.hasStaticShape() &&
+          !llvm::all_of(result.getUsers(), supportsRefinement))
+        return rewriter.notifyMatchFailure(op, "unsupported result user");
+    }
+
     auto callee = state.getCompositeDecomposition(op);
     if (failed(callee)) {
       return failure();
@@ -865,15 +872,18 @@ struct RefineCompositeOpPattern : public OpRewritePattern<CompositeOp> {
       return failure();
     }
 
-    bool changed = op.getDecomposition() != callee->getSymName();
-    if (changed) {
+    bool changed = false;
+    if (!llvm::equal(op.getResultTypes(), callee->getResultTypes())) {
+      if (failed(refineReturnTypes(rewriter, op, callee->getResultTypes())))
+        return failure();
+      changed = true;
+    }
+    if (op.getDecomposition() != callee->getSymName()) {
       rewriter.modifyOpInPlace(op, [&] {
         op.setDecompositionAttr(FlatSymbolRefAttr::get(rewriter.getContext(),
                                                        callee->getSymName()));
       });
-    }
-    if (!llvm::equal(op.getResultTypes(), callee->getResultTypes())) {
-      return refineReturnTypes(rewriter, op, callee->getResultTypes());
+      changed = true;
     }
     return success(changed);
   }
