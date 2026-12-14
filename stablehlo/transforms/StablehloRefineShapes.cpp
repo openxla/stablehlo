@@ -613,17 +613,21 @@ struct RefineBitcastConvertOpPattern
   LogicalResult matchAndRewrite(BitcastConvertOp op,
                                 PatternRewriter& rewriter) const override {
     auto operandType = op.getOperand().getType();
-
-    // If bit widths of the operand and the result are different, then
-    // operand and result shapes have different ranks.
-    // This complicates the logic quite a bit and is not needed to pass the
-    // current tests, so we leave this for future work.
     auto resultType = op.getType();
-    if (hlo::getBitWidth(operandType.getElementType()) !=
-        hlo::getBitWidth(resultType.getElementType()))
-      return rewriter.notifyMatchFailure(op, "unsupported bit width");
-
-    return refineReturnShape(rewriter, op, operandType.getShape());
+    // If bit widths of the operand and the result are different, then the
+    // smaller element type has an extra minor dimension of size
+    // `largerBitWidth / smallerBitWidth`.
+    auto operandBitWidth = hlo::getBitWidth(operandType.getElementType());
+    auto resultBitWidth = hlo::getBitWidth(resultType.getElementType());
+    SmallVector<int64_t> refinement(operandType.getShape());
+    if (operandBitWidth > resultBitWidth) {
+      if (operandBitWidth % resultBitWidth != 0)
+        return rewriter.notifyMatchFailure(op, "unsupported bit width");
+      refinement.push_back(operandBitWidth / resultBitWidth);
+    } else if (operandBitWidth < resultBitWidth) {
+      refinement.pop_back();
+    }
+    return refineReturnShape(rewriter, op, refinement);
   }
 };
 
