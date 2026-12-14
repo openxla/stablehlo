@@ -88,3 +88,20 @@ func.func @gather_op_with_batching_dim_test() {
   ]> : tensor<2x2x3x2x2xi64>
   func.return
 }
+
+// -----
+
+func.func @gather_unsigned_start_indices() {
+  %operand = stablehlo.constant dense<[0, 1, 2, 3, 4]> : tensor<5xi32>
+  %starts = stablehlo.constant dense<[1, 18446744073709551615]> : tensor<2xui64>
+  %result = "stablehlo.gather"(%operand, %starts) {
+    dimension_numbers = #stablehlo.gather<
+      offset_dims = [1],
+      start_index_map = [0],
+      index_vector_dim = 1>,
+    slice_sizes = array<i64: 2>,
+    indices_are_sorted = false
+  } : (tensor<5xi32>, tensor<2xui64>) -> tensor<2x2xi32>
+  check.expect_eq_const %result, dense<[[1, 2], [3, 4]]> : tensor<2x2xi32>
+  func.return
+}

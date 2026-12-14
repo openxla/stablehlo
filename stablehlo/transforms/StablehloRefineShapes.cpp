@@ -118,7 +118,9 @@ LogicalResult refineValues(PatternRewriter& rewriter, Operation* op,
       // verification of the op.
       if (isa<chlo::ChloDialect, StablehloDialect>(user->getDialect()))
         continue;
-      if (user->getDialect()->getNamespace() == "sdy") continue;
+      if (user->getDialect()->getNamespace() == "sdy" ||
+          user->getDialect()->getNamespace() == "mpmd")
+        continue;
 
       // Simply changing operand type of `func.return` won't work because
       // that won't update the FunctionType of the enclosing `func.func`.
@@ -612,18 +614,11 @@ struct RefineBitcastConvertOpPattern
                                 PatternRewriter& rewriter) const override {
     auto operandType = op.getOperand().getType();
     auto resultType = op.getType();
-    auto getBitWidthFn = [](ShapedType type) {
-      auto elementType = type.getElementType();
-      if (auto complexType = dyn_cast<ComplexType>(elementType))
-        return complexType.getElementType().getIntOrFloatBitWidth();
-      return elementType.getIntOrFloatBitWidth();
-    };
-
     // If bit widths of the operand and the result are different, then the
     // smaller element type has an extra minor dimension of size
     // `largerBitWidth / smallerBitWidth`.
-    auto operandBitWidth = getBitWidthFn(operandType);
-    auto resultBitWidth = getBitWidthFn(resultType);
+    auto operandBitWidth = hlo::getBitWidth(operandType.getElementType());
+    auto resultBitWidth = hlo::getBitWidth(resultType.getElementType());
     SmallVector<int64_t> refinement(operandType.getShape());
     if (operandBitWidth > resultBitWidth) {
       if (operandBitWidth % resultBitWidth != 0)
