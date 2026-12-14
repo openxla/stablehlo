@@ -63,7 +63,7 @@ TEST(AttrTypeBuilderUtilTest, TestMakeTensorType) {
           {{{}, ElementType::F8E8M0FNU}, "tensor<f8E8M0FNU>"},
           {{{1}, ElementType::F64}, "tensor<1xf64>"},
           {{{1, 2, 3}, ElementType::F64}, "tensor<1x2x3xf64>"},
-      };
+  };
   for (auto& [inputs, value] : testCaseMap) {
     RankedTensorType type =
         makeTensorType(context, inputs.first, inputs.second);

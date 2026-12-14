@@ -102,3 +102,24 @@ func.func @scatter_op_with_batching_dim_test() {
 
   func.return
 }
+
+// -----
+
+func.func @scatter_unsigned_out_of_bounds_index() {
+  %input = stablehlo.constant dense<[0, 1, 2, 3, 4]> : tensor<5xi32>
+  %indices = stablehlo.constant dense<[1, 18446744073709551615]> : tensor<2xui64>
+  %updates = stablehlo.constant dense<[[8, 9], [6, 7]]> : tensor<2x2xi32>
+  %result = "stablehlo.scatter"(%input, %indices, %updates) ({
+    ^bb0(%old: tensor<i32>, %new: tensor<i32>):
+      stablehlo.return %new : tensor<i32>
+  }) {
+    scatter_dimension_numbers = #stablehlo.scatter<
+      update_window_dims = [1],
+      scatter_dims_to_operand_dims = [0],
+      index_vector_dim = 1>,
+    indices_are_sorted = false,
+    unique_indices = false
+  } : (tensor<5xi32>, tensor<2xui64>, tensor<2x2xi32>) -> tensor<5xi32>
+  check.expect_eq_const %result, dense<[0, 8, 9, 3, 4]> : tensor<5xi32>
+  func.return
+}

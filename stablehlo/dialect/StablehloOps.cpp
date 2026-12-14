@@ -956,7 +956,46 @@ ParseResult parsePrecisionConfig(OpAsmParser& parser,
 // DotGeneralOp
 //===----------------------------------------------------------------------===//
 
+namespace {
+
+std::optional<hlo::DotSparsityDim> getDotSparsityDim(
+    TensorSparsityConfigAttr sp) {
+  if (!sp) return std::nullopt;
+  return hlo::DotSparsityDim{sp.getDimension(), sp.getNumNonZero(),
+                             sp.getBlockSize()};
+}
+
+std::optional<hlo::DotBlockScaling> getDotBlockScaling(
+    TensorBlockScalingConfigAttr scaling) {
+  if (!scaling) return std::nullopt;
+  return hlo::DotBlockScaling{scaling.getScaleIdx(), scaling.getZeroIdx(),
+                              scaling.getStrides(), scaling.getSteps(),
+                              scaling.getBlockSizes()};
+}
+
+std::optional<hlo::DotSparsity> getDotSparsity(TensorSparsityConfigAttr sp) {
+  if (!sp) return std::nullopt;
+  return hlo::DotSparsity{sp.getNumNonZero(), sp.getBlockSize(),
+                          sp.getDimension(), sp.getStride(), sp.getIdx()};
+}
+
+}  // namespace
+
 LogicalResult DotGeneralOp::verify() {
+  BlockScalingConfigAttr scaling = getBlockScalingConfigAttr();
+  SparsityConfigAttr sparsity = getSparsityConfigAttr();
+  DotDimensionNumbersAttr dims = getDotDimensionNumbersAttr();
+  if (failed(hlo::verifyDotGeneralExtensions(
+          getLoc(), getLhs(), getRhs(), getExtOperands(),
+          dims.getLhsContractingDimensions(),
+          dims.getRhsContractingDimensions(), static_cast<bool>(scaling),
+          scaling ? getDotBlockScaling(scaling.getLhs()) : std::nullopt,
+          scaling ? getDotBlockScaling(scaling.getRhs()) : std::nullopt,
+          static_cast<bool>(sparsity),
+          sparsity ? getDotSparsity(sparsity.getLhs()) : std::nullopt,
+          sparsity ? getDotSparsity(sparsity.getRhs()) : std::nullopt))) {
+    return failure();
+  }
   bool isDefaultPrecisionConfig =
       !getPrecisionConfig().has_value() ||
       llvm::all_of(getPrecisionConfig().value(), [](Attribute attr) {
@@ -981,7 +1020,9 @@ LogicalResult DotGeneralOp::verify() {
       getDotDimensionNumbersAttr().getLhsContractingDimensions(),
       getDotDimensionNumbersAttr().getRhsContractingDimensions(),
       getPrecisionConfig(), isDefaultPrecisionConfig, hasAlgorithmSpecified,
-      getResult());
+      getResult(),
+      sparsity ? getDotSparsityDim(sparsity.getLhs()) : std::nullopt,
+      sparsity ? getDotSparsityDim(sparsity.getRhs()) : std::nullopt);
 }
 
 LogicalResult DotGeneralOp::inferReturnTypeComponents(
@@ -1007,10 +1048,13 @@ LogicalResult DotGeneralOp::inferReturnTypeComponents(
     rhsContractingDimensions =
         adaptor.getDotDimensionNumbersAttr().getRhsContractingDimensions();
   }
+  SparsityConfigAttr sp = adaptor.getSparsityConfigAttr();
   return hlo::inferDotGeneralOp(
       location, adaptor.getLhs().getType(), adaptor.getRhs().getType(),
       lhsBatchingDimensions, rhsBatchingDimensions, lhsContractingDimensions,
-      rhsContractingDimensions, {}, inferredReturnShapes);
+      rhsContractingDimensions, {}, inferredReturnShapes,
+      sp ? getDotSparsityDim(sp.getLhs()) : std::nullopt,
+      sp ? getDotSparsityDim(sp.getRhs()) : std::nullopt);
 }
 
 LogicalResult DotGeneralOp::reifyReturnTypeShapes(
@@ -1100,7 +1144,12 @@ bool DotGeneralOp::isSimpleDot() {
   return lhsRank <= 2 && rhsRank <= 2 &&
          getDotDimensionNumbersAttr() ==
              getDefaultDotDimensionNumbers(getLhs()) &&
-         !getAlgorithm().has_value();
+         !getAlgorithm().has_value() && !hasExtensions();
+}
+
+bool DotGeneralOp::hasExtensions() {
+  return !getExtOperands().empty() || getBlockScalingConfigAttr() ||
+         getSparsityConfigAttr();
 }
 
 LogicalResult DotAlgorithmAttr::verify(
