@@ -118,7 +118,9 @@ LogicalResult refineValues(PatternRewriter& rewriter, Operation* op,
       // verification of the op.
       if (isa<chlo::ChloDialect, StablehloDialect>(user->getDialect()))
         continue;
-      if (user->getDialect()->getNamespace() == "sdy") continue;
+      if (user->getDialect()->getNamespace() == "sdy" ||
+          user->getDialect()->getNamespace() == "mpmd")
+        continue;
 
       // Simply changing operand type of `func.return` won't work because
       // that won't update the FunctionType of the enclosing `func.func`.
@@ -617,14 +619,8 @@ struct RefineBitcastConvertOpPattern
     // This complicates the logic quite a bit and is not needed to pass the
     // current tests, so we leave this for future work.
     auto resultType = op.getType();
-    auto getBitWidthFn = [](ShapedType type) {
-      auto elementType = type.getElementType();
-      if (auto complexType = dyn_cast<ComplexType>(elementType))
-        return complexType.getElementType().getIntOrFloatBitWidth();
-      return elementType.getIntOrFloatBitWidth();
-    };
-
-    if (getBitWidthFn(operandType) != getBitWidthFn(resultType))
+    if (hlo::getBitWidth(operandType.getElementType()) !=
+        hlo::getBitWidth(resultType.getElementType()))
       return rewriter.notifyMatchFailure(op, "unsupported bit width");
 
     return refineReturnShape(rewriter, op, operandType.getShape());
@@ -794,13 +790,11 @@ struct RefineDotGeneralOpPattern : public OpRewritePattern<DotGeneralOp> {
   LogicalResult matchAndRewrite(DotGeneralOp op,
                                 PatternRewriter& rewriter) const override {
     SmallVector<ShapedTypeComponents> inferredReturnShapes;
-    if (failed(hlo::inferDotGeneralOp(
-            /*location=*/{}, op.getLhs().getType(), op.getRhs().getType(),
-            op.getDotDimensionNumbersAttr().getLhsBatchingDimensions(),
-            op.getDotDimensionNumbersAttr().getRhsBatchingDimensions(),
-            op.getDotDimensionNumbersAttr().getLhsContractingDimensions(),
-            op.getDotDimensionNumbersAttr().getRhsContractingDimensions(),
-            op.getPrecisionConfig(), inferredReturnShapes)))
+    // The op's own inference accounts for compressed sparse operands.
+    if (failed(DotGeneralOp::inferReturnTypeComponents(
+            op.getContext(), /*location=*/{}, op->getOperands(),
+            op->getAttrDictionary(), op->getPropertiesStorage(),
+            op->getRegions(), inferredReturnShapes)))
       return rewriter.notifyMatchFailure(op, "inferDotGeneralOp failed");
     return refineReturnTypes(rewriter, op, inferredReturnShapes);
   }

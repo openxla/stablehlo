@@ -53,13 +53,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of complex type with 32/64-bit float elements values |
+| `operand` | tensor of complex type with bf16, f32 or f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of complex type with 32/64-bit float elements values |
+| `result` | tensor of complex type with bf16, f32 or f64 floating-point type elements values |
 
 
 
@@ -90,13 +90,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with bf16, f32 or f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with bf16, f32 or f64 floating-point type elements values |
 
 
 
@@ -127,13 +127,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with bf16, f32 or f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with bf16, f32 or f64 floating-point type elements values |
 
 
 
@@ -163,13 +163,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with bf16, f32 or f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with bf16, f32 or f64 floating-point type elements values |
 
 
 
@@ -199,13 +199,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with bf16, f32 or f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with bf16, f32 or f64 floating-point type elements values |
 
 
 
@@ -235,13 +235,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with bf16, f32 or f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with bf16, f32 or f64 floating-point type elements values |
 
 
 
@@ -272,13 +272,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with bf16, f32 or f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with bf16, f32 or f64 floating-point type elements values |
 
 
 
@@ -304,13 +304,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 
 
@@ -347,14 +347,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -398,7 +398,7 @@ Effects: `MemoryEffects::Effect{}`
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -435,14 +435,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -459,8 +459,7 @@ operation ::= `chlo.broadcast_compare` $lhs `,` $rhs attr-dict `:`
 
 Compares `lhs` and `rhs` elementwise according to `comparison_direction`
 and `compare_type`. If unspecified, `compare_type` is FLOAT for float element
-types, SIGNED for signed element types and UNSIGNED for unsigned element
-types.
+types and NOTYPE for integer and boolean element types.
 
 See
 https://www.tensorflow.org/xla/operation_semantics#element-wise_comparison_operations.
@@ -484,8 +483,8 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
@@ -533,7 +532,7 @@ Effects: `MemoryEffects::Effect{}`
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of complex type with 32/64-bit float elements values |
+| &laquo;unnamed&raquo; | tensor of complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 
 
@@ -570,14 +569,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -614,14 +613,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -658,14 +657,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -702,14 +701,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -746,14 +745,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -797,7 +796,7 @@ Effects: `MemoryEffects::Effect{}`
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -831,14 +830,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -875,14 +874,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -919,14 +918,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -957,14 +956,14 @@ Effects: `MemoryEffects::Effect{}`
 | Operand | Description |
 | :-----: | ----------- |
 | `pred` | ranked tensor of bool values |
-| `on_true` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `on_false` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `on_true` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `on_false` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -1001,14 +1000,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -1045,14 +1044,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -1089,14 +1088,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -1133,14 +1132,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -1184,7 +1183,7 @@ Effects: `MemoryEffects::Effect{}`
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -1259,13 +1258,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 
 
@@ -1298,7 +1297,7 @@ Effects: `MemoryEffects::Effect{}`
 
 | Result | Description |
 | :----: | ----------- |
-| `output` | statically shaped tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized values |
+| `output` | statically shaped tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized values |
 
 
 
@@ -1325,13 +1324,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| &laquo;unnamed&raquo; | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -1361,13 +1360,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 
 
@@ -1782,15 +1781,15 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `lhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `rhs` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 | `group_sizes` | ranked tensor of 2/4/8/16/32/64-bit integer values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -1826,15 +1825,15 @@ Interfaces: `InferShapedTypeOpInterface`, `InferTypeOpInterface`, `OpAsmOpInterf
 
 | Operand | Description |
 | :-----: | ----------- |
-| `inputs` | variadic of tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `inits` | variadic of tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `inputs` | variadic of tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `inits` | variadic of tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `outputs` | variadic of tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `carries` | variadic of tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `outputs` | variadic of tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `carries` | variadic of tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -1865,13 +1864,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 
 
@@ -1902,13 +1901,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 
 
@@ -1938,13 +1937,13 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with 32/64-bit float elements values |
+| `result` | tensor of 4/6/8/16/32/64-bit float or complex type with f16/bf16/f32/f64 floating-point type elements values |
 
 
 
@@ -1992,14 +1991,14 @@ Effects: `MemoryEffects::Effect{}`
 
 | Operand | Description |
 | :-----: | ----------- |
-| `operand` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `operand` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 #### Results:
 
 | Result | Description |
 | :----: | ----------- |
-| `values` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
-| `indices` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with 32/64-bit float elements or per-tensor integer quantized or per-axis integer quantized values |
+| `values` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
+| `indices` | tensor of 4/6/8/16/32/64-bit float or bool or 2/4/8/16/32/64-bit integer or complex type with f16/bf16/f32/f64 floating-point type elements or per-tensor integer quantized or per-axis integer quantized values |
 
 
 
@@ -2068,7 +2067,7 @@ Syntax:
 
 ```
 #chlo.comparison_type<
-  `NOTYPE` | `FLOAT` | `TOTALORDER` | `SIGNED` | `UNSIGNED`   # value
+  `NOTYPE` | `FLOAT` | `TOTALORDER` | `SIGNED` | `UNSIGNED` | `WEAKORDER`   # value
 >
 ```
 
@@ -2141,6 +2140,7 @@ _Which comparison type to use._
 | TOTALORDER | `2` | TOTALORDER |
 | SIGNED | `3` | SIGNED |
 | UNSIGNED | `4` | UNSIGNED |
+| WEAKORDER | `5` | WEAKORDER |
 
 ### Precision
 

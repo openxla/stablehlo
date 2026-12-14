@@ -21,7 +21,7 @@ limitations under the License.
 #include "stablehlo/dialect/Register.h"
 #include "stablehlo/dialect/Revision.h"
 
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
   llvm::cl::AddExtraVersionPrinter(mlir::stablehlo::printVersion);
 
   mlir::DialectRegistry registry;
