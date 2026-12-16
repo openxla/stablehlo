@@ -701,7 +701,7 @@ FailureOr<KnownDotAlgorithm> getKnownDotAlgorithm(
           {{tf32, tf32, f32, 3}, KnownDotAlgorithm::TF32_TF32_F32_X3},
           {{f32, f32, f32, 1}, KnownDotAlgorithm::F32_F32_F32},
           {{f64, f64, f64, 1}, KnownDotAlgorithm::F64_F64_F64},
-      };
+  };
 
   auto algorithm = knownDotAlgorithms.find(key);
   if (algorithm != knownDotAlgorithms.end()) {

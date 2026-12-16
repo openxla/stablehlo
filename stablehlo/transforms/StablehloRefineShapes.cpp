@@ -118,7 +118,9 @@ LogicalResult refineValues(PatternRewriter& rewriter, Operation* op,
       // verification of the op.
       if (isa<chlo::ChloDialect, StablehloDialect>(user->getDialect()))
         continue;
-      if (user->getDialect()->getNamespace() == "sdy") continue;
+      if (user->getDialect()->getNamespace() == "sdy" ||
+          user->getDialect()->getNamespace() == "mpmd")
+        continue;
 
       // Simply changing operand type of `func.return` won't work because
       // that won't update the FunctionType of the enclosing `func.func`.
@@ -611,23 +613,21 @@ struct RefineBitcastConvertOpPattern
   LogicalResult matchAndRewrite(BitcastConvertOp op,
                                 PatternRewriter& rewriter) const override {
     auto operandType = op.getOperand().getType();
-
-    // If bit widths of the operand and the result are different, then
-    // operand and result shapes have different ranks.
-    // This complicates the logic quite a bit and is not needed to pass the
-    // current tests, so we leave this for future work.
     auto resultType = op.getType();
-    auto getBitWidthFn = [](ShapedType type) {
-      auto elementType = type.getElementType();
-      if (auto complexType = dyn_cast<ComplexType>(elementType))
-        return complexType.getElementType().getIntOrFloatBitWidth();
-      return elementType.getIntOrFloatBitWidth();
-    };
-
-    if (getBitWidthFn(operandType) != getBitWidthFn(resultType))
-      return rewriter.notifyMatchFailure(op, "unsupported bit width");
-
-    return refineReturnShape(rewriter, op, operandType.getShape());
+    // If bit widths of the operand and the result are different, then the
+    // smaller element type has an extra minor dimension of size
+    // `largerBitWidth / smallerBitWidth`.
+    auto operandBitWidth = hlo::getBitWidth(operandType.getElementType());
+    auto resultBitWidth = hlo::getBitWidth(resultType.getElementType());
+    SmallVector<int64_t> refinement(operandType.getShape());
+    if (operandBitWidth > resultBitWidth) {
+      if (operandBitWidth % resultBitWidth != 0)
+        return rewriter.notifyMatchFailure(op, "unsupported bit width");
+      refinement.push_back(operandBitWidth / resultBitWidth);
+    } else if (operandBitWidth < resultBitWidth) {
+      refinement.pop_back();
+    }
+    return refineReturnShape(rewriter, op, refinement);
   }
 };
 
