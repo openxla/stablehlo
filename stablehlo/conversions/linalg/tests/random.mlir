@@ -410,23 +410,31 @@ func.func @philox_i64(%arg0: tensor<2xi64>) -> (tensor<2xi64>, tensor<8xi64>) {
 // CHECK-DAG: ^bb0(%[[VAL_34:.*]]: i64, %[[VAL_35:.*]]: i64):
 // CHECK-DAG:   %[[VAL_36:.*]] = linalg.index 0 : index
 // CHECK-DAG:   %[[VAL_37:.*]] = arith.index_cast %[[VAL_36]] : index to i64
-// CHECK-DAG:   %[[VAL_38:.*]] = arith.addi %[[VAL_37]], %[[VAL_25]] : i64
+// CHECK-DAG:   %[[VAL_38:.*]] = arith.addi %[[VAL_25]], %[[VAL_37]] : i64
+// CHECK-DAG:   %[[CARRY_P:.*]] = arith.cmpi ult, %[[VAL_38]], %[[VAL_25]] : i64
+// CHECK-DAG:   %[[CARRY:.*]] = arith.extui %[[CARRY_P]] : i1 to i64
+// CHECK-DAG:   %[[CNT_HI:.*]] = arith.addi %[[VAL_26]], %[[CARRY]] : i64
 // CHECK-DAG:   %[[VAL_39:.*]] = arith.trunci %[[VAL_38]] : i64 to i32
 // CHECK-DAG:   %[[VAL_40:.*]] = arith.shrui %[[VAL_38]], %[[VAL_23]] : i64
 // CHECK-DAG:   %[[VAL_41:.*]] = arith.trunci %[[VAL_40]] : i64 to i32
+// CHECK-DAG:   %[[HI_LO:.*]] = arith.trunci %[[CNT_HI]] : i64 to i32
+// CHECK-DAG:   %[[HI_SH:.*]] = arith.shrui %[[CNT_HI]], %[[VAL_23]] : i64
+// CHECK-DAG:   %[[HI_HI:.*]] = arith.trunci %[[HI_SH]] : i64 to i32
 
 // CHECK-DAG:   %[[VAL_42:.*]] = arith.extui %[[VAL_39]] : i32 to i64
 // CHECK-DAG:   %[[VAL_43:.*]] = arith.muli %[[VAL_42]], %[[VAL_17]] : i64
 // CHECK-DAG:   %[[VAL_44:.*]] = arith.shrui %[[VAL_43]], %[[VAL_23]] : i64
 // CHECK-DAG:   %[[VAL_45:.*]] = arith.trunci %[[VAL_44]] : i64 to i32
 // CHECK-DAG:   %[[VAL_46:.*]] = arith.trunci %[[VAL_43]] : i64 to i32
-// CHECK-DAG:   %[[VAL_47:.*]] = arith.extui %[[VAL_27]] : i32 to i64
+// CHECK-DAG:   %[[VAL_47:.*]] = arith.extui %[[HI_LO]] : i32 to i64
 // CHECK-DAG:   %[[VAL_48:.*]] = arith.muli %[[VAL_47]], %[[VAL_18]] : i64
 // CHECK-DAG:   %[[VAL_49:.*]] = arith.shrui %[[VAL_48]], %[[VAL_23]] : i64
 // CHECK-DAG:   %[[VAL_50:.*]] = arith.trunci %[[VAL_49]] : i64 to i32
 // CHECK-DAG:   %[[VAL_51:.*]] = arith.trunci %[[VAL_48]] : i64 to i32
 // CHECK-DAG:   %[[VAL_52:.*]] = arith.xori %[[VAL_50]], %[[VAL_41]] : i32
 // CHECK-DAG:   %[[VAL_53:.*]] = arith.xori %[[VAL_52]], %[[VAL_27]] : i32
+// CHECK-DAG:   %[[R0_X2A:.*]] = arith.xori %[[VAL_45]], %[[HI_HI]] : i32
+// CHECK-DAG:   %[[R0_X2:.*]] = arith.xori %[[R0_X2A]], %[[VAL_29]] : i32
 
 // CHECK-DAG:   %[[VAL_54:.*]] = arith.addi %[[VAL_27]], %[[VAL_21]] : i32
 // CHECK-DAG:   %[[VAL_55:.*]] = arith.addi %[[VAL_29]], %[[VAL_20]] : i32
@@ -435,7 +443,7 @@ func.func @philox_i64(%arg0: tensor<2xi64>) -> (tensor<2xi64>, tensor<8xi64>) {
 // CHECK-DAG:   %[[VAL_58:.*]] = arith.shrui %[[VAL_57]], %[[VAL_23]] : i64
 // CHECK-DAG:   %[[VAL_59:.*]] = arith.trunci %[[VAL_58]] : i64 to i32
 // CHECK-DAG:   %[[VAL_60:.*]] = arith.trunci %[[VAL_57]] : i64 to i32
-// CHECK-DAG:   %[[VAL_61:.*]] = arith.extui %[[VAL_45]] : i32 to i64
+// CHECK-DAG:   %[[VAL_61:.*]] = arith.extui %[[R0_X2]] : i32 to i64
 // CHECK-DAG:   %[[VAL_62:.*]] = arith.muli %[[VAL_61]], %[[VAL_18]] : i64
 // CHECK-DAG:   %[[VAL_63:.*]] = arith.shrui %[[VAL_62]], %[[VAL_23]] : i64
 // CHECK-DAG:   %[[VAL_64:.*]] = arith.trunci %[[VAL_63]] : i64 to i32
@@ -532,6 +540,28 @@ func.func @philox_128_i32(%arg0: tensor<3xi64>) -> (tensor<3xi64>, tensor<8xi32>
   %output_state, %output = "stablehlo.rng_bit_generator"(%arg0) {rng_algorithm = #stablehlo<rng_algorithm PHILOX>} : (tensor<3xi64>) -> (tensor<3xi64>, tensor<8xi32>)
   return %output_state, %output : tensor<3xi64>, tensor<8xi32>
 }
+// CHECK-DAG: %[[C0:.+]] = arith.constant 0 : index
+// CHECK-DAG: %[[C1:.+]] = arith.constant 1 : index
+// CHECK-DAG: %[[C2:.+]] = arith.constant 2 : index
+// CHECK-DAG: %[[STEP:.+]] = arith.constant 2 : i64
+// CHECK-DAG: %[[SLO:.+]] = tensor.extract %[[ARG0]][%[[C1]]] : tensor<3xi64>
+// CHECK-DAG: %[[KEY:.+]] = tensor.extract %[[ARG0]][%[[C0]]] : tensor<3xi64>
+// CHECK-DAG: %[[SHI:.+]] = tensor.extract %[[ARG0]][%[[C2]]] : tensor<3xi64>
+// CHECK-DAG: %[[NLO:.+]] = arith.addi %[[SLO]], %[[STEP]] : i64
+// CHECK:     linalg.generic
+// CHECK:       %[[IDX:.+]] = linalg.index 0 : index
+// CHECK:       %[[IDXI:.+]] = arith.index_cast %[[IDX]] : index to i64
+// CHECK:       %[[CLO:.+]] = arith.addi %[[SLO]], %[[IDXI]] : i64
+// CHECK:       %[[CLT:.+]] = arith.cmpi ult, %[[CLO]], %[[SLO]] : i64
+// CHECK:       %[[CC:.+]] = arith.extui %[[CLT]] : i1 to i64
+// CHECK:       %[[CHI:.+]] = arith.addi %[[SHI]], %[[CC]] : i64
+// CHECK:       linalg.yield
+// CHECK:     %[[INS1:.+]] = tensor.insert %[[NLO]] into %[[ARG0]][%[[C1]]] : tensor<3xi64>
+// CHECK:     %[[OLT:.+]] = arith.cmpi ult, %[[NLO]], %[[SLO]] : i64
+// CHECK:     %[[OC:.+]] = arith.extui %[[OLT]] : i1 to i64
+// CHECK:     %[[NHI:.+]] = arith.addi %[[SHI]], %[[OC]] : i64
+// CHECK:     %[[INS2:.+]] = tensor.insert %[[NHI]] into %[[INS1]][%[[C2]]] : tensor<3xi64>
+// CHECK:     return %[[INS2]],
 
 // -----
 
@@ -690,3 +720,211 @@ func.func @philox_i8(%arg0: tensor<2xi64>) -> (tensor<2xi64>, tensor<8xi8>) {
 // CHECK: %[[EMPTY:.+]] = tensor.empty() : tensor<2x4xi8>
 // CHECK: %[[CONCAT:.+]] = linalg.generic
 // CHECK-SAME: outs(%[[EMPTY]] : tensor<2x4xi8>)
+
+// -----
+
+// CHECK-LABEL: func.func @three_fry_4xui32_word_order
+// CHECK-SAME:  %[[ARG0:.*]]: tensor<4xui32>
+func.func @three_fry_4xui32_word_order(%arg0: tensor<4xui32>)
+    -> (tensor<4xui32>, tensor<4xui32>) {
+  %s, %o = stablehlo.rng_bit_generator %arg0, algorithm = THREE_FRY
+      : (tensor<4xui32>) -> (tensor<4xui32>, tensor<4xui32>)
+  return %s, %o : tensor<4xui32>, tensor<4xui32>
+}
+// CHECK-DAG: %[[C2:.+]] = arith.constant 2 : index
+// CHECK-DAG: %[[C3:.+]] = arith.constant 3 : index
+// CHECK-DAG: %[[S32:.+]] = arith.constant 32 : i64
+// CHECK-DAG: %[[STEP:.+]] = arith.constant 2 : i64
+// CHECK-DAG: %[[CAST:.+]] = builtin.unrealized_conversion_cast %[[ARG0]] : tensor<4xui32> to tensor<4xi32>
+// CHECK-DAG: %[[LO:.+]] = tensor.extract %[[CAST]][%[[C2]]] : tensor<4xi32>
+// CHECK-DAG: %[[HI:.+]] = tensor.extract %[[CAST]][%[[C3]]] : tensor<4xi32>
+// CHECK-DAG: %[[HIE:.+]] = arith.extui %[[HI]] : i32 to i64
+// CHECK-DAG: %[[HIS:.+]] = arith.shli %[[HIE]], %[[S32]] : i64
+// CHECK-DAG: %[[LOE:.+]] = arith.extui %[[LO]] : i32 to i64
+// CHECK-DAG: %[[ST:.+]] = arith.ori %[[LOE]], %[[HIS]] : i64
+// CHECK-DAG: %[[NST:.+]] = arith.addi %[[ST]], %[[STEP]] : i64
+// CHECK:     %[[NLO:.+]] = arith.trunci %[[NST]] : i64 to i32
+// CHECK:     %[[NSH:.+]] = arith.shrui %[[NST]], %[[S32]] : i64
+// CHECK:     %[[NHI:.+]] = arith.trunci %[[NSH]] : i64 to i32
+// CHECK:     %[[I0:.+]] = tensor.insert %[[NLO]] into %[[CAST]][%[[C2]]] : tensor<4xi32>
+// CHECK:     tensor.insert %[[NHI]] into %[[I0]][%[[C3]]] : tensor<4xi32>
+
+// -----
+
+// CHECK-LABEL: func.func @philox_4xui32_key_state_hi_and_carry
+// CHECK-SAME:  %[[ARG0:.*]]: tensor<4xui32>
+func.func @philox_4xui32_key_state_hi_and_carry(%arg0: tensor<4xui32>)
+    -> (tensor<4xui32>, tensor<8xui32>) {
+  %s, %o = stablehlo.rng_bit_generator %arg0, algorithm = PHILOX
+      : (tensor<4xui32>) -> (tensor<4xui32>, tensor<8xui32>)
+  return %s, %o : tensor<4xui32>, tensor<8xui32>
+}
+// CHECK-DAG: %[[C0:.+]] = arith.constant 0 : index
+// CHECK-DAG: %[[C1:.+]] = arith.constant 1 : index
+// CHECK-DAG: %[[C2:.+]] = arith.constant 2 : index
+// CHECK-DAG: %[[C3:.+]] = arith.constant 3 : index
+// CHECK-DAG: %[[S32:.+]] = arith.constant 32 : i64
+// CHECK-DAG: %[[CAST:.+]] = builtin.unrealized_conversion_cast %[[ARG0]] : tensor<4xui32> to tensor<4xi32>
+// CHECK-DAG: %[[K0:.+]] = tensor.extract %[[CAST]][%[[C0]]] : tensor<4xi32>
+// CHECK-DAG: %[[K1:.+]] = tensor.extract %[[CAST]][%[[C1]]] : tensor<4xi32>
+// CHECK-DAG: %[[LO:.+]] = tensor.extract %[[CAST]][%[[C2]]] : tensor<4xi32>
+// CHECK-DAG: %[[HI:.+]] = tensor.extract %[[CAST]][%[[C3]]] : tensor<4xi32>
+// CHECK-DAG: %[[HIE:.+]] = arith.extui %[[HI]] : i32 to i64
+// CHECK-DAG: %[[HIS:.+]] = arith.shli %[[HIE]], %[[S32]] : i64
+// CHECK-DAG: %[[LOE:.+]] = arith.extui %[[LO]] : i32 to i64
+// CHECK-DAG: %[[SLO:.+]] = arith.ori %[[LOE]], %[[HIS]] : i64
+// CHECK-DAG: %[[K1E:.+]] = arith.extui %[[K1]] : i32 to i64
+// CHECK-DAG: %[[K1S:.+]] = arith.shli %[[K1E]], %[[S32]] : i64
+// CHECK-DAG: %[[K0E:.+]] = arith.extui %[[K0]] : i32 to i64
+// CHECK-DAG: %[[SHI:.+]] = arith.ori %[[K0E]], %[[K1S]] : i64
+// CHECK:     linalg.generic
+// CHECK:       %[[CLT:.+]] = arith.cmpi ult, {{.+}}, %[[SLO]] : i64
+// CHECK:       %[[CC:.+]] = arith.extui %[[CLT]] : i1 to i64
+// CHECK:       arith.addi %[[SHI]], %[[CC]] : i64
+// CHECK:       linalg.yield
+// CHECK-NOT: arith.cmpi ult{{.+}} : i64
+// CHECK:     %[[I2:.+]] = tensor.insert {{.+}} into %[[CAST]][%[[C2]]] : tensor<4xi32>
+// CHECK:     tensor.insert {{.+}} into %[[I2]][%[[C3]]] : tensor<4xi32>
+// CHECK-NOT: tensor.insert
+
+// -----
+
+// CHECK-LABEL: func.func @philox_6xui32_192bit_carry
+// CHECK-SAME:  %[[ARG0:.*]]: tensor<6xui32>
+func.func @philox_6xui32_192bit_carry(%arg0: tensor<6xui32>)
+    -> (tensor<6xui32>, tensor<12xui32>) {
+  %s, %o = stablehlo.rng_bit_generator %arg0, algorithm = PHILOX
+      : (tensor<6xui32>) -> (tensor<6xui32>, tensor<12xui32>)
+  return %s, %o : tensor<6xui32>, tensor<12xui32>
+}
+// CHECK-DAG: %[[C2:.+]] = arith.constant 2 : index
+// CHECK-DAG: %[[C3:.+]] = arith.constant 3 : index
+// CHECK-DAG: %[[C4:.+]] = arith.constant 4 : index
+// CHECK-DAG: %[[C5:.+]] = arith.constant 5 : index
+// CHECK:     linalg.generic
+// CHECK:       arith.cmpi ult
+// CHECK:       linalg.yield
+// CHECK:     %[[I2:.+]] = tensor.insert {{.+}} into {{.+}}[%[[C2]]] : tensor<6xi32>
+// CHECK:     %[[I3:.+]] = tensor.insert {{.+}} into %[[I2]][%[[C3]]] : tensor<6xi32>
+// CHECK:     arith.cmpi ult, {{.+}} : i64
+// CHECK:     %[[I4:.+]] = tensor.insert {{.+}} into %[[I3]][%[[C4]]] : tensor<6xi32>
+// CHECK:     tensor.insert {{.+}} into %[[I4]][%[[C5]]] : tensor<6xi32>
+
+// -----
+
+// CHECK-LABEL: func.func @three_fry_3xi64_rejected
+func.func @three_fry_3xi64_rejected(%arg0: tensor<3xi64>)
+    -> (tensor<3xi64>, tensor<4xi32>, tensor<3xi64>, tensor<0xi32>) {
+  %s0, %o0 = stablehlo.rng_bit_generator %arg0, algorithm = THREE_FRY
+      : (tensor<3xi64>) -> (tensor<3xi64>, tensor<4xi32>)
+  %s1, %o1 = stablehlo.rng_bit_generator %arg0, algorithm = THREE_FRY
+      : (tensor<3xi64>) -> (tensor<3xi64>, tensor<0xi32>)
+  return %s0, %o0, %s1, %o1
+      : tensor<3xi64>, tensor<4xi32>, tensor<3xi64>, tensor<0xi32>
+}
+// CHECK-NOT: linalg.generic
+// CHECK:     stablehlo.rng_bit_generator
+// CHECK:     stablehlo.rng_bit_generator
+
+// -----
+
+// CHECK-LABEL: func.func @rng_bit_generator_float_types
+func.func @rng_bit_generator_float_types(%s2: tensor<2xui64>, %s3: tensor<3xui64>)
+    -> (tensor<4xf8E4M3FN>, tensor<4xf16>, tensor<4xbf16>, tensor<4xf32>,
+        tensor<4xf64>) {
+  %a0, %r0 = stablehlo.rng_bit_generator %s2, algorithm = THREE_FRY
+      : (tensor<2xui64>) -> (tensor<2xui64>, tensor<4xf8E4M3FN>)
+  %a1, %r1 = stablehlo.rng_bit_generator %s3, algorithm = PHILOX
+      : (tensor<3xui64>) -> (tensor<3xui64>, tensor<4xf16>)
+  %a2, %r2 = stablehlo.rng_bit_generator %s2, algorithm = THREE_FRY
+      : (tensor<2xui64>) -> (tensor<2xui64>, tensor<4xbf16>)
+  %a3, %r3 = stablehlo.rng_bit_generator %s3, algorithm = PHILOX
+      : (tensor<3xui64>) -> (tensor<3xui64>, tensor<4xf32>)
+  %a4, %r4 = stablehlo.rng_bit_generator %s2, algorithm = THREE_FRY
+      : (tensor<2xui64>) -> (tensor<2xui64>, tensor<4xf64>)
+  return %r0, %r1, %r2, %r3, %r4
+      : tensor<4xf8E4M3FN>, tensor<4xf16>, tensor<4xbf16>, tensor<4xf32>,
+        tensor<4xf64>
+}
+// CHECK: arith.bitcast {{.+}} : i8 to f8E4M3FN
+// CHECK: linalg.yield {{.+}} : f8E4M3FN, f8E4M3FN
+// CHECK: arith.bitcast {{.+}} : i16 to f16
+// CHECK: linalg.yield {{.+}} : f16, f16, f16, f16
+// CHECK: arith.bitcast {{.+}} : i16 to bf16
+// CHECK: linalg.yield {{.+}} : bf16, bf16
+// CHECK: arith.bitcast {{.+}} : i32 to f32
+// CHECK: linalg.yield {{.+}} : f32, f32, f32, f32
+// CHECK: arith.bitcast {{.+}} : i64 to f64
+// CHECK: linalg.yield {{.+}} : f64
+
+// -----
+
+// CHECK-LABEL: func.func @rng_bit_generator_zero_elem_and_dynamic_state
+// CHECK-SAME:  %[[ARG0:.*]]: tensor<2xui64>
+func.func @rng_bit_generator_zero_elem_and_dynamic_state(%arg0: tensor<2xui64>)
+    -> (tensor<2xui64>, tensor<0x4xf32>, tensor<?xui64>, tensor<4xui32>) {
+  %s0, %o0 = stablehlo.rng_bit_generator %arg0, algorithm = PHILOX
+      : (tensor<2xui64>) -> (tensor<2xui64>, tensor<0x4xf32>)
+  %s1, %o1 = stablehlo.rng_bit_generator %arg0, algorithm = THREE_FRY
+      : (tensor<2xui64>) -> (tensor<?xui64>, tensor<4xui32>)
+  return %s0, %o0, %s1, %o1
+      : tensor<2xui64>, tensor<0x4xf32>, tensor<?xui64>, tensor<4xui32>
+}
+// CHECK:     %[[EMPTY:.+]] = tensor.empty() : tensor<0x4xf32>
+// CHECK:     %[[CAST:.+]] = tensor.cast {{.+}} : tensor<2xi64> to tensor<?xi64>
+// CHECK:     %[[UCAST:.+]] = builtin.unrealized_conversion_cast %[[CAST]] : tensor<?xi64> to tensor<?xui64>
+// CHECK:     return {{.+}}, %[[EMPTY]], %[[UCAST]],
+
+// -----
+
+// CHECK-LABEL: func.func @rng_bit_generator_overflow_rejected
+func.func @rng_bit_generator_overflow_rejected(%arg0: tensor<2xi64>)
+    -> (tensor<2xi64>, tensor<9223372036854775807xi32>) {
+  %s, %o = stablehlo.rng_bit_generator %arg0, algorithm = PHILOX
+      : (tensor<2xi64>) -> (tensor<2xi64>, tensor<9223372036854775807xi32>)
+  return %s, %o : tensor<2xi64>, tensor<9223372036854775807xi32>
+}
+// CHECK-NOT: linalg.generic
+// CHECK:     stablehlo.rng_bit_generator
+
+// -----
+
+// CHECK-LABEL: func.func @rng_uniform_narrow_floats
+func.func @rng_uniform_narrow_floats(
+    %lo16: tensor<f16>, %hi16: tensor<f16>,
+    %lobf: tensor<bf16>, %hibf: tensor<bf16>,
+    %loe4: tensor<f8E4M3FN>, %hie4: tensor<f8E4M3FN>,
+    %loe5: tensor<f8E5M2>, %hie5: tensor<f8E5M2>,
+    %loe8: tensor<f8E8M0FNU>, %hie8: tensor<f8E8M0FNU>)
+    -> (tensor<8xf16>, tensor<8xbf16>, tensor<8xf8E4M3FN>, tensor<8xf8E5M2>,
+        tensor<8xf8E8M0FNU>) {
+  %shape = arith.constant dense<[8]> : tensor<1xi64>
+  %r0 = stablehlo.rng %lo16, %hi16, %shape, distribution = UNIFORM
+      : (tensor<f16>, tensor<f16>, tensor<1xi64>) -> tensor<8xf16>
+  %r1 = stablehlo.rng %lobf, %hibf, %shape, distribution = UNIFORM
+      : (tensor<bf16>, tensor<bf16>, tensor<1xi64>) -> tensor<8xbf16>
+  %r2 = stablehlo.rng %loe4, %hie4, %shape, distribution = UNIFORM
+      : (tensor<f8E4M3FN>, tensor<f8E4M3FN>, tensor<1xi64>) -> tensor<8xf8E4M3FN>
+  %r3 = stablehlo.rng %loe5, %hie5, %shape, distribution = UNIFORM
+      : (tensor<f8E5M2>, tensor<f8E5M2>, tensor<1xi64>) -> tensor<8xf8E5M2>
+  %r4 = stablehlo.rng %loe8, %hie8, %shape, distribution = UNIFORM
+      : (tensor<f8E8M0FNU>, tensor<f8E8M0FNU>, tensor<1xi64>)
+      -> tensor<8xf8E8M0FNU>
+  return %r0, %r1, %r2, %r3, %r4
+      : tensor<8xf16>, tensor<8xbf16>, tensor<8xf8E4M3FN>, tensor<8xf8E5M2>,
+        tensor<8xf8E8M0FNU>
+}
+// CHECK:     arith.constant 2.32830644E-10 : f32
+// CHECK:     ^bb0(%[[A0:.+]]: f16, %[[B0:.+]]: f16,
+// CHECK:       %[[EA0:.+]] = arith.extf %[[A0]] : f16 to f32
+// CHECK:       %[[EB0:.+]] = arith.extf %[[B0]] : f16 to f32
+// CHECK:       arith.uitofp {{.+}} : i32 to f32
+// CHECK:       %[[T0:.+]] = arith.truncf {{.+}} : f32 to f16
+// CHECK-NEXT:  linalg.yield %[[T0]] : f16
+// CHECK:     arith.extf {{.+}} : bf16 to f32
+// CHECK:     arith.truncf {{.+}} : f32 to bf16
+// CHECK:     arith.extf {{.+}} : f8E4M3FN to f32
+// CHECK:     arith.truncf {{.+}} : f32 to f8E4M3FN
+// CHECK:     arith.extf {{.+}} : f8E5M2 to f32
+// CHECK:     arith.truncf {{.+}} : f32 to f8E5M2
+// CHECK:     stablehlo.rng {{.+}} -> tensor<8xf8E8M0FNU>
