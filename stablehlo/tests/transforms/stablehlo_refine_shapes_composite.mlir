@@ -178,14 +178,89 @@ module @runtime_dimension {
 
 // -----
 
-module @recursive_decomposition {
-  func.func @main() -> tensor<i32> {
-    %0 = stablehlo.composite "test.recursive" {decomposition = @recursive} : () -> tensor<i32>
-    return %0 : tensor<i32>
+// CHECK-LABEL: module @static_result
+module @static_result {
+  func.func @main() -> tensor<f32> {
+    %dim = stablehlo.constant dense<4> : tensor<i32>
+    %0 = stablehlo.composite "test.sum" %dim {decomposition = @sum} : (tensor<i32>) -> tensor<f32>
+    return %0 : tensor<f32>
   }
-  // expected-error@+1 {{Function recursive is being refined recursively}}
-  func.func private @recursive() -> tensor<i32> {
-    %0 = stablehlo.composite "test.recursive" {decomposition = @recursive} : () -> tensor<i32>
-    return %0 : tensor<i32>
+  // CHECK: func.func private @sum(
+  // CHECK: stablehlo.reduce{{.*}} (tensor<4xf32>, tensor<f32>) -> tensor<f32>
+  func.func private @sum(%dim: tensor<i32>) -> tensor<f32> {
+    %shape = stablehlo.reshape %dim : (tensor<i32>) -> tensor<1xi32>
+    %0 = stablehlo.dynamic_iota %shape, dim = 0 : (tensor<1xi32>) -> tensor<?xf32>
+    %zero = stablehlo.constant dense<0.0> : tensor<f32>
+    %1 = stablehlo.reduce(%0 init: %zero) applies stablehlo.add across dimensions = [0] : (tensor<?xf32>, tensor<f32>) -> tensor<f32>
+    return %1 : tensor<f32>
   }
+}
+
+// -----
+
+// CHECK-LABEL: module @static_result_shared_with_call
+module @static_result_shared_with_call {
+  func.func @main(%arg: tensor<f32>) -> (tensor<f32>, tensor<f32>) {
+    %dim = stablehlo.constant dense<4> : tensor<i32>
+    // CHECK: stablehlo.composite "test.identity" {{.*}} {decomposition = @[[IMPL:[a-zA-Z0-9_.]+]]} : (tensor<i32>, tensor<f32>) -> tensor<f32>
+    %0 = stablehlo.composite "test.identity" %dim, %arg {decomposition = @identity} : (tensor<i32>, tensor<f32>) -> tensor<f32>
+    // CHECK: call @identity({{.*}}) : (tensor<f32>) -> tensor<f32>
+    %1 = call @identity(%dim, %arg) : (tensor<i32>, tensor<f32>) -> tensor<f32>
+    return %0, %1 : tensor<f32>, tensor<f32>
+  }
+  func.func private @identity(%dim: tensor<i32>, %arg: tensor<f32>) -> tensor<f32> {
+    return %arg : tensor<f32>
+  }
+  // CHECK: func.func private @[[IMPL]](%{{.*}}: tensor<i32>, %{{.*}}: tensor<f32>) -> tensor<f32>
+}
+
+// -----
+
+// Each inner decomposition starts with a single use. Specializing the outer
+// composite visits it first with a dynamic type, then with a tighter type
+// and a newly folded dimension constant.
+// CHECK-LABEL: module @progressive_refinement
+// CHECK: func.func @main({{.*}}) -> (tensor<?xf32>, tensor<?xi32>, tensor<4xf32>, tensor<4xi32>)
+module @progressive_refinement {
+  func.func @main(%dynamic: tensor<?xf32>, %static: tensor<4xf32>) -> (tensor<?xf32>, tensor<?xi32>, tensor<?xf32>, tensor<?xi32>) {
+    %0 = stablehlo.bitcast_convert %static : (tensor<4xf32>) -> tensor<?xf32>
+    %1:2 = stablehlo.composite "test.outer" %dynamic {decomposition = @outer} : (tensor<?xf32>) -> (tensor<?xf32>, tensor<?xi32>)
+    %2:2 = stablehlo.composite "test.outer" %0 {decomposition = @outer} : (tensor<?xf32>) -> (tensor<?xf32>, tensor<?xi32>)
+    return %1#0, %1#1, %2#0, %2#1 : tensor<?xf32>, tensor<?xi32>, tensor<?xf32>, tensor<?xi32>
+  }
+  func.func private @outer(%arg: tensor<?xf32>) -> (tensor<?xf32>, tensor<?xi32>) {
+    %1 = stablehlo.composite "test.identity" %arg {decomposition = @identity} : (tensor<?xf32>) -> tensor<?xf32>
+    %dim = stablehlo.get_dimension_size %arg, dim = 0 : (tensor<?xf32>) -> tensor<i32>
+    %2 = stablehlo.composite "test.iota" %dim {decomposition = @iota} : (tensor<i32>) -> tensor<?xi32>
+    return %1, %2 : tensor<?xf32>, tensor<?xi32>
+  }
+  func.func private @identity(%arg: tensor<?xf32>) -> tensor<?xf32> {
+    return %arg : tensor<?xf32>
+  }
+  func.func private @iota(%dim: tensor<i32>) -> tensor<?xi32> {
+    %shape = stablehlo.reshape %dim : (tensor<i32>) -> tensor<1xi32>
+    %0 = stablehlo.dynamic_iota %shape, dim = 0 : (tensor<1xi32>) -> tensor<?xi32>
+    return %0 : tensor<?xi32>
+  }
+}
+
+// -----
+
+// CHECK-LABEL: module @unsupported_user
+module @unsupported_user {
+  func.func @main() -> index {
+    %dim = stablehlo.constant dense<4> : tensor<i32>
+    // CHECK: stablehlo.composite "test.iota" {{.*}} {decomposition = @iota} : (tensor<i32>) -> tensor<?xi32>
+    %0 = stablehlo.composite "test.iota" %dim {decomposition = @iota} : (tensor<i32>) -> tensor<?xi32>
+    %c0 = arith.constant 0 : index
+    %1 = tensor.dim %0, %c0 : tensor<?xi32>
+    return %1 : index
+  }
+  // CHECK: func.func private @iota(%{{.*}}: tensor<i32>) -> tensor<?xi32>
+  func.func private @iota(%dim: tensor<i32>) -> tensor<?xi32> {
+    %shape = stablehlo.reshape %dim : (tensor<i32>) -> tensor<1xi32>
+    %0 = stablehlo.dynamic_iota %shape, dim = 0 : (tensor<1xi32>) -> tensor<?xi32>
+    return %0 : tensor<?xi32>
+  }
+  // CHECK-NOT: @iota.refined
 }
