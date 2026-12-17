@@ -73,7 +73,7 @@ with HLO ([#425](https://github.com/openxla/stablehlo/issues/425),
 ### Identifiers
 
 ```ebnf
-FuncId  ::= '@' letter {letter | digit}
+FuncId  ::= '@' (letter {letter | digit} | StringLiteral)
 ValueId ::= '%' digit {digit}
           | '%' letter {letter | digit}
 letter  ::= 'a' | ... | 'z' | 'A' | ... | 'Z' | '_'
@@ -84,6 +84,7 @@ digit   ::= '0' | ... | '9'
 languages, with two peculiarities: 1) all identifiers have sigils which
 distinguish different kinds of identifiers, 2) value identifiers can be
 completely numeric to simplify generation of StableHLO programs.
+Function names can be quoted, for example `@"<lambda>"`.
 
 ### Types
 
@@ -217,7 +218,7 @@ constraints:
   * (C13) `dim(self, quantization_dimension) = size(scales)`.
 
 ```ebnf
-TokenType ::= 'token'
+TokenType ::= '!stablehlo.token'
 ```
 
 **Token types** represent tokens, i.e. opaque values produced and consumed
@@ -288,7 +289,9 @@ values of type `tensor<T>`).
   one of the supported bit widths (`2`, `4`, `8`, `16`, `32` or `64`).
   Signed `siN` types represent integer values from `-2^(N-1)` to `2^(N-1)-1`
   inclusive, and unsigned `uiN` types represent integer values from `0` to
-  `2^N-1` inclusive.
+  `2^N-1` inclusive. In MLIR assembly, StableHLO uses the signless integer
+  type `iN` for `siN` (for example, `tensor<i32>` for a signed 32-bit scalar)
+  and `uiN` for unsigned integers.
 * **Floating-point types** can be one of the following:
   * `f8E3M4`, `f8E4M3` and `f8E5M2` 8-bit floating point numbers following
     IEEE-754 conventions.
@@ -539,10 +542,9 @@ have the following constraints:
 
 ```ebnf
 TensorConstant ::= TensorLiteral ':' TensorType
-TensorLiteral  ::= 'dense' '<' (DenseLiteral | ElementLiteral) '>'
-DenseLiteral   ::= DenseDimension | DenseElements
-DenseDimension ::= '[' [DenseLiteral {',' DenseLiteral}] ']'
-DenseElements  ::= [ElementLiteral {',' ElementLiteral}]
+TensorLiteral  ::= 'dense' '<' [DenseLiteral | HexLiteral] '>'
+DenseLiteral   ::= ElementLiteral | '[' [DenseLiteral {',' DenseLiteral}] ']'
+HexLiteral     ::= '"' '0x' {hexadecimalDigit hexadecimalDigit} '"'
 ElementLiteral ::= BooleanLiteral | IntegerLiteral | FloatLiteral | ComplexLiteral
 ```
 
@@ -551,7 +553,13 @@ NumPy notation. For example, `dense<[[1, 2, 3], [4, 5, 6]]> : tensor<2x3xi32>`
 represents a tensor value with the following mapping from indices to elements:
 `{0, 0} => 1`, `{0, 1} => 2`, `{0, 2} => 3`, `{1, 0} => 4`, `{1, 1} => 5`,
 `{1, 2} => 6`. The order in which these elements are then stored in memory is
-implementation-defined. Tensor constants have the following constraints:
+implementation-defined.
+
+MLIR assembly also supports a quoted hexadecimal encoding of the raw bytes.
+For example, `dense<"0x0102"> : tensor<2xi8>` represents the same value as
+`dense<[1, 2]> : tensor<2xi8>`. A single element can be repeated across the
+tensor, as in `dense<1> : tensor<2xi8>`. The following constraints apply to
+the elements after decoding the bytes and expanding any repeated element:
 
 * (C1) `has_syntax(tensor_literal, element_type(tensor_type))`, where:
   * `has_syntax(element_literal: Syntax, element_type: Type) =
@@ -567,7 +575,7 @@ implementation-defined. Tensor constants have the following constraints:
 
 ```ebnf
 QuantizedTensorConstant ::= QuantizedTensorLiteral ':' QuantizedTensorType
-QuantizedTensorLiteral  ::= 'dense' '<' (DenseLiteral | ElementLiteral) '>'
+QuantizedTensorLiteral  ::= TensorLiteral
 ```
 
 **Quantized tensor constants** represent quantized tensor values using the same
