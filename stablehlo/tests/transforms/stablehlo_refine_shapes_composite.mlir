@@ -113,6 +113,54 @@ module @call_before_composite {
 
 // -----
 
+// Folding the call removes its symbol use and drops the argument from
+// @identity. The composite still needs the original one-argument body.
+// CHECK-LABEL: module @folded_call_before_composite
+module @folded_call_before_composite {
+  func.func @main() -> (tensor<i32>, tensor<i32>) {
+    %c8 = stablehlo.constant dense<8> : tensor<i32>
+    %c4 = stablehlo.constant dense<4> : tensor<i32>
+    // CHECK-NOT: call @identity
+    %0 = call @identity(%c8) : (tensor<i32>) -> tensor<i32>
+    // CHECK: stablehlo.composite "test.identity" {{.*}} {decomposition = @[[IMPL:[a-zA-Z0-9_.]+]]} : (tensor<i32>) -> tensor<i32>
+    %1 = stablehlo.composite "test.identity" %c4 {decomposition = @identity} : (tensor<i32>) -> tensor<i32>
+    return %0, %1 : tensor<i32>, tensor<i32>
+  }
+  // CHECK: func.func private @identity() -> tensor<i32>
+  // CHECK: stablehlo.constant dense<8> : tensor<i32>
+  func.func private @identity(%dim: tensor<i32>) -> tensor<i32> {
+    return %dim : tensor<i32>
+  }
+  // CHECK: func.func private @[[IMPL]](%{{.*}}: tensor<i32>) -> tensor<i32>
+  // CHECK: %[[FOUR:.*]] = stablehlo.constant dense<4> : tensor<i32>
+  // CHECK: return %[[FOUR]] : tensor<i32>
+}
+
+// -----
+
+// The wrapper exposes a scalar constant to a decomposition that returns
+// its unranked argument directly. Refine the return type along with the value.
+// CHECK-LABEL: module @unranked_constant_argument
+module @unranked_constant_argument {
+  // CHECK: func.func @main() -> tensor<i32>
+  func.func @main() -> tensor<*xi32> {
+    %dim = stablehlo.constant dense<4> : tensor<i32>
+    %shape = stablehlo.constant dense<> : tensor<0xi64>
+    %0 = stablehlo.custom_call @stablehlo.shape_refinement_operand_wrapper(%dim, %shape) {indices_of_shape_operands = dense<1> : tensor<1xi64>} : (tensor<i32>, tensor<0xi64>) -> tensor<*xi32>
+    // CHECK: stablehlo.composite "test.identity" {{.*}} {decomposition = @identity} : (tensor<i32>) -> tensor<i32>
+    %1 = stablehlo.composite "test.identity" %0 {decomposition = @identity} : (tensor<*xi32>) -> tensor<*xi32>
+    return %1 : tensor<*xi32>
+  }
+  // CHECK: func.func private @identity(%{{.*}}: tensor<i32>) -> tensor<i32>
+  // CHECK: %[[DIM:.*]] = stablehlo.constant dense<4> : tensor<i32>
+  // CHECK: return %[[DIM]] : tensor<i32>
+  func.func private @identity(%dim: tensor<*xi32>) -> tensor<*xi32> {
+    return %dim : tensor<*xi32>
+  }
+}
+
+// -----
+
 // CHECK-LABEL: module @nested_multiple_results
 module @nested_multiple_results {
   // CHECK: func.func @main(%{{.*}}: tensor<4xf32>) -> (tensor<4xf32>, tensor<4xf32>)
