@@ -2854,7 +2854,7 @@ func.func @conv3d_ncdhw(
 // CHECK-SAME: batch_group_count = 1 : i64,
 // CHECK-SAME: feature_group_count = 1 : i64
 // CHECK-SAME: }
-// CHECK-SAME: : (tensor<128x1x28x28x28xf32>, tensor<128x1x3x3x3xf32>) -> tensor<128x128x26x26x26xf32>
+// CHECK-SAME: : (tensor<128x1x28x28x28xi8>, tensor<128x1x3x3x3xi8>) -> tensor<128x128x26x26x26xi32>
   %0 = stablehlo.convolution(%arg0, %arg1)
     dim_numbers = [b, f, 0, 1, 2]x[o, i, 0, 1, 2]->[b, f, 0, 1, 2],
     window = {
@@ -2945,4 +2945,292 @@ func.func @dot_general_block_scaling(
        tensor<4x5x!quant.uniform<i8:f32, 1.000000e+00:0>>, tensor<2x1xf32>)
     -> tensor<2x5x!quant.uniform<i32:f32, 2.000000e+00:0>>
   return %0 : tensor<2x5x!quant.uniform<i32:f32, 2.000000e+00:0>>
+}
+
+// -----
+
+// CHECK-LABEL: func.func @unsigned_u8_u4_and_constant
+// CHECK-SAME: (%{{.*}}: tensor<2xf32>) -> (tensor<2xf32>, tensor<1xui8>, tensor<2xui4>)
+func.func @unsigned_u8_u4_and_constant(%arg0: tensor<2xf32>)
+    -> (tensor<2xf32>, tensor<1x!quant.uniform<u8:f32, 1.0:128>>, tensor<2x!quant.uniform<u4:f32, 0.5:8>>) {
+  // CHECK: stablehlo.convert %{{.*}} : (tensor<2xf32>) -> tensor<2xui8>
+  // CHECK: stablehlo.maximum %{{.*}}, %{{.*}} : tensor<2xui8>
+  // CHECK: stablehlo.convert %{{.*}} : (tensor<2xui8>) -> tensor<2xi32>
+  // CHECK: %[[C:.*]] = stablehlo.constant dense<-56> : tensor<1xi8>
+  // CHECK: %[[BC:.*]] = stablehlo.bitcast_convert %[[C]] : (tensor<1xi8>) -> tensor<1xui8>
+  // CHECK: stablehlo.convert %{{.*}} : (tensor<2xf32>) -> tensor<2xui4>
+  %q = stablehlo.uniform_quantize %arg0 : (tensor<2xf32>) -> tensor<2x!quant.uniform<u8:f32, 1.0:128>>
+  %m = stablehlo.maximum %q, %q : tensor<2x!quant.uniform<u8:f32, 1.0:128>>
+  %dq = stablehlo.uniform_dequantize %m : (tensor<2x!quant.uniform<u8:f32, 1.0:128>>) -> tensor<2xf32>
+  %c = "stablehlo.constant"() <{value = dense<-56> : tensor<1xi8>}> : () -> tensor<1x!quant.uniform<u8:f32, 1.0:128>>
+  %q4 = stablehlo.uniform_quantize %arg0 : (tensor<2xf32>) -> tensor<2x!quant.uniform<u4:f32, 0.5:8>>
+  return %dq, %c, %q4 : tensor<2xf32>, tensor<1x!quant.uniform<u8:f32, 1.0:128>>, tensor<2x!quant.uniform<u4:f32, 0.5:8>>
+}
+
+// -----
+
+// CHECK-LABEL: func.func @unsigned_u32_dequantize_add_and_dot_qdq
+// CHECK-SAME: (%{{.*}}: tensor<2xui32>, %{{.*}}: tensor<2xui32>, %{{.*}}: tensor<1x1xui32>) -> (tensor<2xf64>, tensor<2xui32>, tensor<1x1xui32>)
+func.func @unsigned_u32_dequantize_add_and_dot_qdq(
+    %a: tensor<2x!quant.uniform<u32:f64, 0.5:2500000000>>,
+    %b: tensor<2x!quant.uniform<u32:f64, 0.5:2500000000>>,
+    %m: tensor<1x1x!quant.uniform<u32:f32, 1.0:0>>)
+    -> (tensor<2xf64>, tensor<2x!quant.uniform<u32:f64, 0.5:2500000000>>, tensor<1x1x!quant.uniform<u32:f32, 1.0:0>>) {
+  // CHECK: stablehlo.constant dense<2500000000> : tensor<i64>
+  // CHECK: stablehlo.convert %{{.*}} : (tensor<2xui32>) -> tensor<2xi64>
+  // CHECK: chlo.broadcast_subtract %{{.*}}, %{{.*}} : (tensor<2xi64>, tensor<i64>) -> tensor<2xi64>
+  // CHECK: chlo.broadcast_add %{{.*}}, %{{.*}} : (tensor<2xi64>, tensor<2xi64>) -> tensor<2xi64>
+  // CHECK: stablehlo.clamp %{{.*}}, %{{.*}}, %{{.*}} : (tensor<i64>, tensor<2xi64>, tensor<i64>) -> tensor<2xi64>
+  // CHECK: stablehlo.convert %{{.*}} : (tensor<2xi64>) -> tensor<2xui32>
+  // CHECK: stablehlo.dot_general %{{.*}}, %{{.*}}, contracting_dims = [1] x [0] : (tensor<1x1xf32>, tensor<1x1xf32>) -> tensor<1x1xf32>
+  %dq = stablehlo.uniform_dequantize %a : (tensor<2x!quant.uniform<u32:f64, 0.5:2500000000>>) -> tensor<2xf64>
+  %sum = stablehlo.add %a, %b : tensor<2x!quant.uniform<u32:f64, 0.5:2500000000>>
+  %dg = stablehlo.dot_general %m, %m, contracting_dims = [1] x [0]
+      : (tensor<1x1x!quant.uniform<u32:f32, 1.0:0>>, tensor<1x1x!quant.uniform<u32:f32, 1.0:0>>)
+      -> tensor<1x1x!quant.uniform<u32:f32, 1.0:0>>
+  return %dq, %sum, %dg : tensor<2xf64>, tensor<2x!quant.uniform<u32:f64, 0.5:2500000000>>, tensor<1x1x!quant.uniform<u32:f32, 1.0:0>>
+}
+
+// -----
+
+// CHECK-LABEL: func.func @subrange_i32_add_and_requantize
+func.func @subrange_i32_add_and_requantize(
+    %a: tensor<2x!quant.uniform<i32<-100:100>:f32, 2.0:0>>,
+    %b: tensor<2x!quant.uniform<i32<-100:100>:f32, 1.0:0>>)
+    -> (tensor<2x!quant.uniform<i32<-100:100>:f32, 1.0:0>>,
+        tensor<2x!quant.uniform<i32<-100:100>:f32, 1.0:0>>) {
+  // CHECK: chlo.broadcast_add %{{.*}}, %{{.*}} : (tensor<2xi32>, tensor<2xi32>) -> tensor<2xi32>
+  // CHECK: stablehlo.clamp %{{.*}}, %{{.*}}, %{{.*}} : (tensor<i32>, tensor<2xi32>, tensor<i32>) -> tensor<2xi32>
+  // CHECK: stablehlo.clamp %{{.*}}, %{{.*}}, %{{.*}} : (tensor<f32>, tensor<2xf32>, tensor<f32>) -> tensor<2xf32>
+  %s = stablehlo.add %a, %b
+      : (tensor<2x!quant.uniform<i32<-100:100>:f32, 2.0:0>>, tensor<2x!quant.uniform<i32<-100:100>:f32, 1.0:0>>)
+      -> tensor<2x!quant.uniform<i32<-100:100>:f32, 1.0:0>>
+  %r = stablehlo.uniform_quantize %a
+      : (tensor<2x!quant.uniform<i32<-100:100>:f32, 2.0:0>>)
+      -> tensor<2x!quant.uniform<i32<-100:100>:f32, 1.0:0>>
+  return %s, %r : tensor<2x!quant.uniform<i32<-100:100>:f32, 1.0:0>>,
+                  tensor<2x!quant.uniform<i32<-100:100>:f32, 1.0:0>>
+}
+
+// -----
+
+// CHECK-LABEL: func.func @non_f32_quantize_and_hybrid
+func.func @non_f32_quantize_and_hybrid(
+    %x16: tensor<2xf16>, %xbf: tensor<2x2xbf16>, %x64: tensor<2xf64>,
+    %x8: tensor<2xf8E4M3FN>,
+    %wbf_sym: tensor<2x2x!quant.uniform<i8:bf16:1, {0.5:0, 0.25:0}>>,
+    %wbf_asym: tensor<2x2x!quant.uniform<i16:bf16, 0.5:256>>)
+    -> (tensor<2x!quant.uniform<u16:f16, 0.02:10000>>,
+        tensor<2x!quant.uniform<i32:f64, 1.0000000000000002:0>>,
+        tensor<2x!quant.uniform<i8:f8E4M3FN, 0.5:2>>,
+        tensor<2x2xbf16>, tensor<2x2xbf16>) {
+  // CHECK: stablehlo.convert %{{.*}} : (tensor<2xf16>) -> tensor<2xf32>
+  // CHECK: stablehlo.convert %{{.*}} : (tensor<2xf32>) -> tensor<2xui16>
+  // CHECK: chlo.broadcast_divide %{{.*}}, %{{.*}} : (tensor<2xf64>, tensor<f64>) -> tensor<2xf64>
+  // CHECK: stablehlo.convert %{{.*}} : (tensor<2xf64>) -> tensor<2xi32>
+  // CHECK: stablehlo.convert %{{.*}} : (tensor<2xf8E4M3FN>) -> tensor<2xf32>
+  // CHECK: stablehlo.dot_general %{{.*}}, %{{.*}}, contracting_dims = [1] x [0] : (tensor<2x2xbf16>, tensor<2x2xbf16>) -> tensor<2x2xbf16>
+  // CHECK: stablehlo.convert %{{.*}} : (tensor<2x2xi16>) -> tensor<2x2xi32>
+  // CHECK: chlo.broadcast_subtract %{{.*}}, %{{.*}} : (tensor<2x2xi32>, tensor<i32>) -> tensor<2x2xi32>
+  // CHECK: stablehlo.convert %{{.*}} : (tensor<2x2xi32>) -> tensor<2x2xbf16>
+  // CHECK: stablehlo.dot %{{.*}}, %{{.*}} : (tensor<2x2xbf16>, tensor<2x2xbf16>) -> tensor<2x2xbf16>
+  %q16 = stablehlo.uniform_quantize %x16 : (tensor<2xf16>) -> tensor<2x!quant.uniform<u16:f16, 0.02:10000>>
+  %q64 = stablehlo.uniform_quantize %x64 : (tensor<2xf64>) -> tensor<2x!quant.uniform<i32:f64, 1.0000000000000002:0>>
+  %q8 = stablehlo.uniform_quantize %x8 : (tensor<2xf8E4M3FN>) -> tensor<2x!quant.uniform<i8:f8E4M3FN, 0.5:2>>
+  %dg = stablehlo.dot_general %xbf, %wbf_sym, contracting_dims = [1] x [0]
+      : (tensor<2x2xbf16>, tensor<2x2x!quant.uniform<i8:bf16:1, {0.5:0, 0.25:0}>>) -> tensor<2x2xbf16>
+  %dt = "stablehlo.dot"(%xbf, %wbf_asym)
+      : (tensor<2x2xbf16>, tensor<2x2x!quant.uniform<i16:bf16, 0.5:256>>) -> tensor<2x2xbf16>
+  return %q16, %q64, %q8, %dg, %dt
+      : tensor<2x!quant.uniform<u16:f16, 0.02:10000>>,
+        tensor<2x!quant.uniform<i32:f64, 1.0000000000000002:0>>,
+        tensor<2x!quant.uniform<i8:f8E4M3FN, 0.5:2>>,
+        tensor<2x2xbf16>, tensor<2x2xbf16>
+}
+
+// -----
+
+// CHECK-LABEL: func.func @conv_per_axis_nchw_padded_u8_and_mixed_sign
+func.func @conv_per_axis_nchw_padded_u8_and_mixed_sign(
+    %nchw_l: tensor<1x2x4x4x!quant.uniform<i8:f32, 1.0:3>>,
+    %nchw_r: tensor<2x2x2x2x!quant.uniform<i8:f32:0, {1.0:0, 2.0:0}>>,
+    %u8_l: tensor<1x2x2x1x!quant.uniform<u8:f32, 1.0:200>>,
+    %u8_r: tensor<2x2x1x1x!quant.uniform<u8:f32, 1.0:0>>,
+    %i8_l: tensor<1x2x2x1x!quant.uniform<i8:f32, 1.0:0>>)
+    -> (tensor<1x2x3x3x!quant.uniform<i32:f32:1, {2.0:0, 4.0:0}>>,
+        tensor<1x3x3x1x!quant.uniform<i32:f32, 1.0:0>>,
+        tensor<1x1x1x1x!quant.uniform<i32:f32, 1.0:0>>) {
+  // CHECK: stablehlo.convolution{{.*}} : (tensor<1x2x4x4xi8>, tensor<2x2x2x2xi8>) -> tensor<1x2x3x3xi32>
+  // CHECK: %[[PADZP:.*]] = stablehlo.constant dense<200> : tensor<ui8>
+  // CHECK: stablehlo.pad %{{.*}}, %[[PADZP]]{{.*}} : (tensor<1x2x2x1xui8>, tensor<ui8>) -> tensor<1x4x4x1xui8>
+  // CHECK: stablehlo.convolution{{.*}} : (tensor<1x4x4x1xui8>, tensor<2x2x1x1xui8>) -> tensor<1x3x3x1xi32>
+  // CHECK: stablehlo.convolution{{.*}} : (tensor<1x2x2x1xf32>, tensor<2x2x1x1xf32>) -> tensor<1x1x1x1xf32>
+  %c0 = stablehlo.convolution(%nchw_l, %nchw_r)
+      dim_numbers = [b, f, 0, 1]x[o, i, 0, 1]->[b, f, 0, 1],
+      window = {stride = [1, 1], pad = [[0, 0], [0, 0]]}
+      {batch_group_count = 1 : i64, feature_group_count = 1 : i64}
+      : (tensor<1x2x4x4x!quant.uniform<i8:f32, 1.0:3>>, tensor<2x2x2x2x!quant.uniform<i8:f32:0, {1.0:0, 2.0:0}>>)
+      -> tensor<1x2x3x3x!quant.uniform<i32:f32:1, {2.0:0, 4.0:0}>>
+  %c1 = stablehlo.convolution(%u8_l, %u8_r)
+      dim_numbers = [b, 0, 1, f]x[0, 1, i, o]->[b, 0, 1, f],
+      window = {stride = [1, 1], pad = [[1, 1], [1, 1]]}
+      {batch_group_count = 1 : i64, feature_group_count = 1 : i64}
+      : (tensor<1x2x2x1x!quant.uniform<u8:f32, 1.0:200>>, tensor<2x2x1x1x!quant.uniform<u8:f32, 1.0:0>>)
+      -> tensor<1x3x3x1x!quant.uniform<i32:f32, 1.0:0>>
+  %c2 = stablehlo.convolution(%i8_l, %u8_r)
+      dim_numbers = [b, 0, 1, f]x[0, 1, i, o]->[b, 0, 1, f],
+      window = {stride = [1, 1], pad = [[0, 0], [0, 0]]}
+      {batch_group_count = 1 : i64, feature_group_count = 1 : i64}
+      : (tensor<1x2x2x1x!quant.uniform<i8:f32, 1.0:0>>, tensor<2x2x1x1x!quant.uniform<u8:f32, 1.0:0>>)
+      -> tensor<1x1x1x1x!quant.uniform<i32:f32, 1.0:0>>
+  return %c0, %c1, %c2
+      : tensor<1x2x3x3x!quant.uniform<i32:f32:1, {2.0:0, 4.0:0}>>,
+        tensor<1x3x3x1x!quant.uniform<i32:f32, 1.0:0>>,
+        tensor<1x1x1x1x!quant.uniform<i32:f32, 1.0:0>>
+}
+
+// -----
+
+// CHECK-LABEL: func.func @per_axis_and_zp_overflow_qdq_fallbacks
+func.func @per_axis_and_zp_overflow_qdq_fallbacks(
+    %cl: tensor<1x2x2x1x!quant.uniform<i8:f32, 1.0:0>>,
+    %cr: tensor<1x1x1x?x!quant.uniform<i8:f32:3, {1.0:0, 2.0:0}>>,
+    %dl: tensor<2x2x!quant.uniform<i8:f32, 1.0:0>>,
+    %dr: tensor<2x2x!quant.uniform<i8:f32:1, {1.0:0, 2.0:0}>>,
+    %ul: tensor<2x2x!quant.uniform<i8:f64, 1.0:0>>,
+    %ur: tensor<2x2x!quant.uniform<i8:f64:1, {1.0e+300:0, 1.0e+300:0}>>,
+    %ol16: tensor<1x8x!quant.uniform<i16:f32, 1.0:20000>>,
+    %or16: tensor<8x1x!quant.uniform<i16:f32, 1.0:20000>>,
+    %ol8: tensor<1x131072x!quant.uniform<i8:f32, 1.0:-128>>,
+    %or8: tensor<131072x1x!quant.uniform<i8:f32, 1.0:-128>>)
+    -> (tensor<1x2x2x?x!quant.uniform<i32:f32:3, {1.0:0, 2.0:0, 3.0:0}>>,
+        tensor<2x2x!quant.uniform<i32:f32:0, {1.0:0, 2.0:0}>>,
+        tensor<2x2x!quant.uniform<i32:f64:1, {1.0e-300:0, 2.0e-300:0}>>,
+        tensor<1x1x!quant.uniform<i32:f32, 1.0:0>>,
+        tensor<1x1x!quant.uniform<i32:f32, 1.0:0>>) {
+  // CHECK: stablehlo.convolution{{.*}} : (tensor<1x2x2x1xf32>, tensor<1x1x1x?xf32>) -> tensor<1x2x2x?xf32>
+  // CHECK: stablehlo.dot_general{{.*}} : (tensor<2x2xf32>, tensor<2x2xf32>) -> tensor<2x2xf32>
+  // CHECK: stablehlo.dot_general{{.*}} : (tensor<2x2xf64>, tensor<2x2xf64>) -> tensor<2x2xf64>
+  // CHECK: stablehlo.dot {{.*}} : (tensor<1x8xf32>, tensor<8x1xf32>) -> tensor<1x1xf32>
+  // CHECK: stablehlo.dot {{.*}} : (tensor<1x131072xf32>, tensor<131072x1xf32>) -> tensor<1x1xf32>
+  %c = stablehlo.convolution(%cl, %cr)
+      dim_numbers = [b, 0, 1, f]x[0, 1, i, o]->[b, 0, 1, f],
+      window = {stride = [1, 1], pad = [[0, 0], [0, 0]]}
+      {batch_group_count = 1 : i64, feature_group_count = 1 : i64}
+      : (tensor<1x2x2x1x!quant.uniform<i8:f32, 1.0:0>>, tensor<1x1x1x?x!quant.uniform<i8:f32:3, {1.0:0, 2.0:0}>>)
+      -> tensor<1x2x2x?x!quant.uniform<i32:f32:3, {1.0:0, 2.0:0, 3.0:0}>>
+  %d = stablehlo.dot_general %dl, %dr, contracting_dims = [1] x [0]
+      : (tensor<2x2x!quant.uniform<i8:f32, 1.0:0>>, tensor<2x2x!quant.uniform<i8:f32:1, {1.0:0, 2.0:0}>>)
+      -> tensor<2x2x!quant.uniform<i32:f32:0, {1.0:0, 2.0:0}>>
+  %u = stablehlo.dot_general %ul, %ur, contracting_dims = [1] x [0]
+      : (tensor<2x2x!quant.uniform<i8:f64, 1.0:0>>, tensor<2x2x!quant.uniform<i8:f64:1, {1.0e+300:0, 1.0e+300:0}>>)
+      -> tensor<2x2x!quant.uniform<i32:f64:1, {1.0e-300:0, 2.0e-300:0}>>
+  %o16 = "stablehlo.dot"(%ol16, %or16)
+      : (tensor<1x8x!quant.uniform<i16:f32, 1.0:20000>>, tensor<8x1x!quant.uniform<i16:f32, 1.0:20000>>)
+      -> tensor<1x1x!quant.uniform<i32:f32, 1.0:0>>
+  %o8 = "stablehlo.dot"(%ol8, %or8)
+      : (tensor<1x131072x!quant.uniform<i8:f32, 1.0:-128>>, tensor<131072x1x!quant.uniform<i8:f32, 1.0:-128>>)
+      -> tensor<1x1x!quant.uniform<i32:f32, 1.0:0>>
+  return %c, %d, %u, %o16, %o8
+      : tensor<1x2x2x?x!quant.uniform<i32:f32:3, {1.0:0, 2.0:0, 3.0:0}>>,
+        tensor<2x2x!quant.uniform<i32:f32:0, {1.0:0, 2.0:0}>>,
+        tensor<2x2x!quant.uniform<i32:f64:1, {1.0e-300:0, 2.0e-300:0}>>,
+        tensor<1x1x!quant.uniform<i32:f32, 1.0:0>>,
+        tensor<1x1x!quant.uniform<i32:f32, 1.0:0>>
+}
+
+// -----
+
+// CHECK-LABEL: func.func @dot_rank1_zero_k_and_select_mismatched
+func.func @dot_rank1_zero_k_and_select_mismatched(
+    %v: tensor<3x!quant.uniform<i8:f32, 1.0:2>>,
+    %m: tensor<3x4x!quant.uniform<i8:f32, 1.0:0>>,
+    %zl: tensor<1x0x!quant.uniform<i16:f32, 1.0:20000>>,
+    %zr: tensor<0x1x!quant.uniform<i16:f32, 1.0:20000>>,
+    %p: tensor<2xi1>,
+    %st: tensor<2x!quant.uniform<i8:f32, 1.0:0>>,
+    %sf: tensor<2x!quant.uniform<i8:f32, 1.0:0>>)
+    -> (tensor<!quant.uniform<i32:f32, 1.0:0>>,
+        tensor<4x!quant.uniform<i32:f32, 1.0:0>>,
+        tensor<1x1x!quant.uniform<i32:f32, 1.0:0>>,
+        tensor<2x!quant.uniform<i8:f32, 0.5:0>>) {
+  // CHECK: stablehlo.dot_general %{{.*}}, %{{.*}}, contracting_dims = [0] x [0] : (tensor<3xi8>, tensor<3xi8>) -> tensor<i32>
+  // CHECK: stablehlo.dot_general %{{.*}}, %{{.*}}, contracting_dims = [0] x [0] : (tensor<3xi8>, tensor<3x4xi8>) -> tensor<4xi32>
+  // CHECK: stablehlo.dot_general %{{.*}}, %{{.*}}, contracting_dims = [1] x [0] : (tensor<1x0xi16>, tensor<0x1xi16>) -> tensor<1x1xi32>
+  // CHECK: stablehlo.select %{{.*}}, %{{.*}}, %{{.*}} : tensor<2xi1>, tensor<2xf32>
+  %vv = "stablehlo.dot"(%v, %v)
+      : (tensor<3x!quant.uniform<i8:f32, 1.0:2>>, tensor<3x!quant.uniform<i8:f32, 1.0:2>>)
+      -> tensor<!quant.uniform<i32:f32, 1.0:0>>
+  %vm = "stablehlo.dot"(%v, %m)
+      : (tensor<3x!quant.uniform<i8:f32, 1.0:2>>, tensor<3x4x!quant.uniform<i8:f32, 1.0:0>>)
+      -> tensor<4x!quant.uniform<i32:f32, 1.0:0>>
+  %zk = "stablehlo.dot"(%zl, %zr)
+      : (tensor<1x0x!quant.uniform<i16:f32, 1.0:20000>>, tensor<0x1x!quant.uniform<i16:f32, 1.0:20000>>)
+      -> tensor<1x1x!quant.uniform<i32:f32, 1.0:0>>
+  %sel = "stablehlo.select"(%p, %st, %sf)
+      : (tensor<2xi1>, tensor<2x!quant.uniform<i8:f32, 1.0:0>>, tensor<2x!quant.uniform<i8:f32, 1.0:0>>)
+      -> tensor<2x!quant.uniform<i8:f32, 0.5:0>>
+  return %vv, %vm, %zk, %sel
+      : tensor<!quant.uniform<i32:f32, 1.0:0>>,
+        tensor<4x!quant.uniform<i32:f32, 1.0:0>>,
+        tensor<1x1x!quant.uniform<i32:f32, 1.0:0>>,
+        tensor<2x!quant.uniform<i8:f32, 0.5:0>>
+}
+
+// -----
+
+func.func @requantize_dynamic_per_axis_scale_count_mismatch(
+    %arg0: tensor<2x?x!quant.uniform<i8:f32:1, {1.0:0, 2.0:0}>>)
+    -> tensor<2x?x!quant.uniform<i8:f32:1, {0.5:0, 1.0:0, 2.0:0}>> {
+  // expected-error@+2 {{Mismatched per-axis scale counts}}
+  // expected-error@+1 {{failed to legalize operation 'stablehlo.uniform_quantize' that was explicitly marked illegal}}
+  %0 = stablehlo.uniform_quantize %arg0
+      : (tensor<2x?x!quant.uniform<i8:f32:1, {1.0:0, 2.0:0}>>)
+      -> tensor<2x?x!quant.uniform<i8:f32:1, {0.5:0, 1.0:0, 2.0:0}>>
+  return %0 : tensor<2x?x!quant.uniform<i8:f32:1, {0.5:0, 1.0:0, 2.0:0}>>
+}
+
+// -----
+
+func.func @reduce_window_mismatched_result_quant(
+    %arg0: tensor<2x!quant.uniform<i8:f32, 1.0:0>>,
+    %init: tensor<!quant.uniform<i8:f32, 1.0:0>>)
+    -> tensor<1x!quant.uniform<i8:f32, 2.0:0>> {
+  // expected-error@+1 {{failed to legalize operation 'stablehlo.reduce_window' that was explicitly marked illegal}}
+  %0 = "stablehlo.reduce_window"(%arg0, %init) <{window_dimensions = array<i64: 2>}> ({
+  ^bb0(%a: tensor<!quant.uniform<i8:f32, 1.0:0>>, %b: tensor<!quant.uniform<i8:f32, 1.0:0>>):
+    %m = stablehlo.maximum %a, %b : tensor<!quant.uniform<i8:f32, 1.0:0>>
+    stablehlo.return %m : tensor<!quant.uniform<i8:f32, 1.0:0>>
+  }) : (tensor<2x!quant.uniform<i8:f32, 1.0:0>>, tensor<!quant.uniform<i8:f32, 1.0:0>>)
+      -> tensor<1x!quant.uniform<i8:f32, 2.0:0>>
+  return %0 : tensor<1x!quant.uniform<i8:f32, 2.0:0>>
+}
+
+// -----
+
+func.func @reduce_window_mismatched_body_quant(
+    %arg0: tensor<2x!quant.uniform<i8:f32, 1.0:0>>,
+    %init: tensor<!quant.uniform<i8:f32, 1.0:0>>)
+    -> tensor<1x!quant.uniform<i8:f32, 1.0:0>> {
+  // expected-error@+1 {{failed to legalize operation 'stablehlo.reduce_window' that was explicitly marked illegal}}
+  %0 = "stablehlo.reduce_window"(%arg0, %init) <{window_dimensions = array<i64: 2>}> ({
+  ^bb0(%a: tensor<!quant.uniform<i8:f32, 2.0:0>>, %b: tensor<!quant.uniform<i8:f32, 2.0:0>>):
+    %m = stablehlo.maximum %a, %b : tensor<!quant.uniform<i8:f32, 2.0:0>>
+    stablehlo.return %m : tensor<!quant.uniform<i8:f32, 2.0:0>>
+  }) : (tensor<2x!quant.uniform<i8:f32, 1.0:0>>, tensor<!quant.uniform<i8:f32, 1.0:0>>)
+      -> tensor<1x!quant.uniform<i8:f32, 1.0:0>>
+  return %0 : tensor<1x!quant.uniform<i8:f32, 1.0:0>>
+}
+
+// -----
+
+func.func @dynamic_broadcast_in_dim_mismatched_per_tensor_quant(
+    %arg0: tensor<2x!quant.uniform<i8:f32, 1.0:0>>,
+    %shape: tensor<2xi64>)
+    -> tensor<?x2x!quant.uniform<i8:f32, 2.0:5>> {
+  // expected-error@+1 {{failed to legalize operation 'stablehlo.dynamic_broadcast_in_dim' that was explicitly marked illegal}}
+  %0 = stablehlo.dynamic_broadcast_in_dim %arg0, %shape, dims = [1]
+      : (tensor<2x!quant.uniform<i8:f32, 1.0:0>>, tensor<2xi64>)
+      -> tensor<?x2x!quant.uniform<i8:f32, 2.0:5>>
+  return %0 : tensor<?x2x!quant.uniform<i8:f32, 2.0:5>>
 }
