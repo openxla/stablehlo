@@ -726,6 +726,22 @@ func.func @dynamic_slice_constant_start_dynamic_shape(%arg0: tensor<?x4xi32>, %a
   func.return %0 : tensor<1x4xi32>
 }
 
+// CHECK-LABEL: dynamic_slice_unsigned_start
+func.func @dynamic_slice_unsigned_start(%arg0: tensor<256xi32>) -> tensor<3xi32> {
+  // CHECK: stablehlo.slice %arg0 [200:203] : (tensor<256xi32>) -> tensor<3xi32>
+  %c = stablehlo.constant dense<200> : tensor<ui8>
+  %0 = stablehlo.dynamic_slice %arg0, %c, sizes = [3] : (tensor<256xi32>, tensor<ui8>) -> tensor<3xi32>
+  func.return %0 : tensor<3xi32>
+}
+
+// CHECK-LABEL: dynamic_slice_unsigned_start_above_int64_max
+func.func @dynamic_slice_unsigned_start_above_int64_max(%arg0: tensor<8xi32>) -> tensor<3xi32> {
+  // CHECK: stablehlo.slice %arg0 [5:8] : (tensor<8xi32>) -> tensor<3xi32>
+  %c = stablehlo.constant dense<18446744073709551615> : tensor<ui64>
+  %0 = stablehlo.dynamic_slice %arg0, %c, sizes = [3] : (tensor<8xi32>, tensor<ui64>) -> tensor<3xi32>
+  func.return %0 : tensor<3xi32>
+}
+
 // CHECK-LABEL: dynamic_slice_constant_start_upper_bound
 func.func @dynamic_slice_constant_start_upper_bound(%arg0: tensor<8x4xi32>, %arg1: tensor<2xi64>) -> tensor<1x4xi32> {
   // CHECK: stablehlo.slice %arg0 [7:8, 0:4] : (tensor<8x4xi32>) -> tensor<1x4xi32>
@@ -831,6 +847,34 @@ func.func @gather_to_slice_reshape(%arg0: tensor<5x6x7xf32>) -> tensor<3x6xf32> 
   // CHECK-SAME:    : (tensor<5x6x7xf32>) -> tensor<3x6x1xf32>
   // CHECK-NEXT: %[[V1:.*]] = stablehlo.reshape %[[V0]] : (tensor<3x6x1xf32>) -> tensor<3x6xf32>
   // CHECK-NEXT: return %[[V1]] : tensor<3x6xf32>
+}
+
+// CHECK-LABEL: func.func @gather_to_slice_unsigned_start
+func.func @gather_to_slice_unsigned_start(%arg0: tensor<256xi32>) -> tensor<3xi32> {
+  %0 = stablehlo.constant dense<200> : tensor<1xui8>
+  %1 = "stablehlo.gather"(%arg0, %0) {
+    dimension_numbers = #stablehlo.gather<
+      offset_dims = [0],
+      index_vector_dim = 0,
+      start_index_map = [0]
+    >, indices_are_sorted = false,
+    slice_sizes = array<i64: 3>} : (tensor<256xi32>, tensor<1xui8>) -> tensor<3xi32>
+  return %1 : tensor<3xi32>
+  // CHECK: stablehlo.slice %arg0 [200:203] : (tensor<256xi32>) -> tensor<3xi32>
+}
+
+// CHECK-LABEL: func.func @gather_to_slice_unsigned_start_above_int64_max
+func.func @gather_to_slice_unsigned_start_above_int64_max(%arg0: tensor<8xi32>) -> tensor<3xi32> {
+  %0 = stablehlo.constant dense<18446744073709551615> : tensor<1xui64>
+  %1 = "stablehlo.gather"(%arg0, %0) {
+    dimension_numbers = #stablehlo.gather<
+      offset_dims = [0],
+      index_vector_dim = 0,
+      start_index_map = [0]
+    >, indices_are_sorted = false,
+    slice_sizes = array<i64: 3>} : (tensor<8xi32>, tensor<1xui64>) -> tensor<3xi32>
+  return %1 : tensor<3xi32>
+  // CHECK: stablehlo.slice %arg0 [5:8] : (tensor<8xi32>) -> tensor<3xi32>
 }
 
 // CHECK-LABEL: func.func @gather_to_slice_indices_clamp_upperbound

@@ -612,6 +612,15 @@ class DynamicReshapeOpSameOperandAndResultShape
 // DynamicSliceOp
 /////////////////////////////////
 
+// Clamp unsigned indices before converting to int64_t, since a ui64 start
+// index can exceed INT64_MAX.
+int64_t clampStartIndex(const APInt& value, Type elementType,
+                        int64_t maxStart) {
+  assert(maxStart >= 0);
+  if (elementType.isUnsignedInteger()) return value.getLimitedValue(maxStart);
+  return std::clamp<int64_t>(value.getSExtValue(), 0, maxStart);
+}
+
 // Canonicalizes DynamicSlice ops that can be replaced instead with Slice ops.
 // This canonicalization is applied the case when the `begin` input values are
 // compile time constants and thus can be made into a tensor.
@@ -639,12 +648,9 @@ struct DynamicSliceOpToSlice : public SimplifyOpRewritePattern<DynamicSliceOp> {
         return rewriter.notifyMatchFailure(dynamicSlice,
                                            "dynamic slice input not constant");
 
-      // Clamp the indices within bounds to faithfully mirror dynamic slice
-      // semantics.
-      int64_t clampedStart =
-          std::clamp(val.getSExtValue(), static_cast<int64_t>(0),
-                     inputType.getDimSize(index) - sliceSizes[index]);
-      tempStartIndices.push_back(clampedStart);
+      tempStartIndices.push_back(
+          clampStartIndex(val, getElementTypeOrSelf(start),
+                          inputType.getDimSize(index) - sliceSizes[index]));
     }
 
     // At this point we've determined that the start indices are all constants;
@@ -979,10 +985,9 @@ struct GatherOpCanon final : SimplifyOpRewritePattern<GatherOp> {
     SmallVector<int64_t> sliceStart(sliceEnd.size(), 0);
     for (auto [mapIndex, value] :
          llvm::zip_equal(dnums.getStartIndexMap(), index.getValues<APInt>())) {
-      // Clamp the indices within bounds to faithfully mirror gather semantics.
-      int64_t offset =
-          std::clamp(value.getSExtValue(), static_cast<int64_t>(0),
-                     operandType.getDimSize(mapIndex) - sliceEnd[mapIndex]);
+      int64_t offset = clampStartIndex(
+          value, index.getElementType(),
+          operandType.getDimSize(mapIndex) - sliceEnd[mapIndex]);
       sliceStart[mapIndex] += offset;
       sliceEnd[mapIndex] += offset;
     }
