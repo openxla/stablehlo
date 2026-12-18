@@ -246,7 +246,7 @@ write the content inside buffers. See [custom_call](#custom_call) for more
 detail.
 
 ```ebnf
-FutureType ::= 'future' '<' FutureElementTypes '>'
+FutureType ::= '!stablehlo.future' '<' FutureElementTypes '>'
 FutureElementTypes ::= TensorType {',' TensorType}
 ```
 
@@ -556,20 +556,41 @@ represents a tensor value with the following mapping from indices to elements:
 implementation-defined.
 
 MLIR assembly also supports a quoted hexadecimal encoding of the raw bytes.
-For example, `dense<"0x0102"> : tensor<2xi8>` represents the same value as
-`dense<[1, 2]> : tensor<2xi8>`. A single element can be repeated across the
-tensor, as in `dense<1> : tensor<2xi8>`. The following constraints apply to
-the elements after decoding the bytes and expanding any repeated element:
+Each pair of hexadecimal digits encodes one byte. Elements are listed in the
+same order as in the nested list notation above. For integer and floating-point
+elements, the bytes are little-endian, with each element padded to a whole
+number of bytes (`ceil(bitwidth / 8)`, including one byte for `i1` and
+other sub-byte types). A complex element encodes the real component followed by
+the imaginary component, each encoded in the same way. This describes the
+literal encoding, not the tensor's in-memory layout.
+
+Let `N` be the product of the tensor dimensions (1 for a rank-zero tensor),
+and let `element_bytes` be the number of bytes per encoded element. A hex
+literal must decode to either `element_bytes` bytes or `N * element_bytes`
+bytes. For example, `dense<"0x0001"> : tensor<i16>` represents 256, and
+`dense<"0x010203"> : tensor<2xi16>` is invalid because it has neither 2 nor
+4 bytes.
+
+A single unbracketed element or a hex literal encoding a single element is a
+splat: its value is repeated across the tensor. For example,
+`dense<1> : tensor<2xi8>` is a splat, but
+`dense<[1]> : tensor<2xi8>` is invalid because a bracketed list must match
+the tensor shape.
+
+The empty forms `dense<>` and `dense<"0x">` satisfy (C1) and (C2) if and
+only if `N = 0`, regardless of rank. For other forms, the constraints below
+apply after decoding any hex literal and arranging its elements to match the
+tensor shape, or after expanding any splat:
 
 * (C1) `has_syntax(tensor_literal, element_type(tensor_type))`, where:
   * `has_syntax(element_literal: Syntax, element_type: Type) =
-    is_wellformed(element_literal, type)`.
+    is_wellformed(element_literal, element_type)`.
   * `has_syntax(tensor_literal: List, element_type: Type) =
     has_syntax(tensor_literal..., element_type)`.
 * (C2) `has_shape(tensor_literal, shape(tensor_type))`, where:
   * `has_shape(element_literal: Syntax, []) = true`.
   * `has_shape(tensor_literal: List, shape: List) =
-    size(tensor_literal) = shape[0] and
+    shape != [] and size(tensor_literal) = shape[0] and
     has_shape(tensor_literal..., shape[1:])`.
   * otherwise, `false`.
 
