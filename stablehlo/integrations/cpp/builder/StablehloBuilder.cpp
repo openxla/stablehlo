@@ -143,19 +143,19 @@ namespace {
 
 // Use preferred element type, if not use LHS element type.
 Type getDotResultType(RankedTensorType lhsType, ShapedTypeComponents type,
-                      std::optional<ElementType> preferredResultType) {
+                      Type preferredResultType) {
   Type elementType =
-      preferredResultType.has_value()
-          ? getElementType(*lhsType.getContext(), preferredResultType.value())
-          : lhsType.getElementType();
+      preferredResultType ? preferredResultType : lhsType.getElementType();
   return RankedTensorType::get(type.getDims(), elementType,
                                type.getAttribute());
 }
 
 }  // namespace
 
-MlirOp Dot(MlirOp lhs, MlirOp rhs, ArrayAttr precisionConfig,
-           std::optional<ElementType> preferredElementType) {
+namespace detail {
+
+MlirOp DotWithPreferredType(MlirOp lhs, MlirOp rhs, ArrayAttr precisionConfig,
+                            Type preferredElementType) {
   SmallVector<ShapedTypeComponents> inferredShape;
   auto lhsType = mlir::dyn_cast<RankedTensorType>(lhs.getType());
   auto rhsType = mlir::dyn_cast<RankedTensorType>(rhs.getType());
@@ -174,9 +174,11 @@ MlirOp Dot(MlirOp lhs, MlirOp rhs, ArrayAttr precisionConfig,
   return stablehlo::Dot(resultType, lhs, rhs, precisionConfig);
 }
 
-MlirOp DotGeneral(MlirOp lhs, MlirOp rhs, DotDimensionNumbersAttr dotDimsAttr,
-                  ArrayAttr precisionConfig,
-                  std::optional<ElementType> preferredElementType) {
+MlirOp DotGeneralWithPreferredType(MlirOp lhs, MlirOp rhs,
+                                   DotDimensionNumbersAttr dotDimsAttr,
+                                   ArrayAttr precisionConfig,
+                                   Type preferredElementType,
+                                   DotAlgorithmAttr algorithm) {
   SmallVector<ShapedTypeComponents> inferredShape;
   auto lhsType = mlir::dyn_cast<RankedTensorType>(lhs.getType());
   auto rhsType = mlir::dyn_cast<RankedTensorType>(rhs.getType());
@@ -197,10 +199,33 @@ MlirOp DotGeneral(MlirOp lhs, MlirOp rhs, DotDimensionNumbersAttr dotDimsAttr,
   auto resultType =
       getDotResultType(lhsType, inferredShape[0], preferredElementType);
   return stablehlo::DotGeneral(resultType, lhs, rhs, dotDimsAttr,
-                               precisionConfig);
+                               precisionConfig, algorithm);
 }
 
-MlirOp DotGeneral(Type resultType, MlirOp& lhs, MlirOp& rhs,
+}  // namespace detail
+
+MlirOp Dot(MlirOp lhs, MlirOp rhs, ArrayAttr precisionConfig,
+           std::optional<ElementType> preferredElementType) {
+  Type elementType =
+      preferredElementType.has_value()
+          ? getElementType(lhs.getContext(), *preferredElementType)
+          : Type();
+  return detail::DotWithPreferredType(lhs, rhs, precisionConfig, elementType);
+}
+
+MlirOp DotGeneral(MlirOp lhs, MlirOp rhs, DotDimensionNumbersAttr dotDimsAttr,
+                  ArrayAttr precisionConfig,
+                  std::optional<ElementType> preferredElementType,
+                  DotAlgorithmAttr algorithm) {
+  Type elementType =
+      preferredElementType.has_value()
+          ? getElementType(lhs.getContext(), *preferredElementType)
+          : Type();
+  return detail::DotGeneralWithPreferredType(
+      lhs, rhs, dotDimsAttr, precisionConfig, elementType, algorithm);
+}
+
+MlirOp DotGeneral(Type resultType, const MlirOp& lhs, const MlirOp& rhs,
                   DotDimensionNumbersAttr dot_dimension_numbers,
                   ArrayAttr precision_config, DotAlgorithmAttr algorithm) {
   return lhs.getBuilder().create<DotGeneralOp>(
@@ -214,6 +239,31 @@ MlirOp Reshape(MlirOp input, ArrayRef<int64_t> newShape) {
     llvm::report_fatal_error("expected ranked tensor input to reshape");
   auto newType = type.clone(newShape);
   return stablehlo::Reshape(newType, input);
+}
+
+MlirOp BroadcastInDim(const MlirOp& operand, ArrayRef<int64_t> targetShape,
+                      ArrayRef<int64_t> broadcastDimensions) {
+  auto type = mlir::dyn_cast<RankedTensorType>(operand.getType());
+  if (!type)
+    llvm::report_fatal_error(
+        "expected ranked tensor operand to broadcast_in_dim");
+  if (type.getRank() != static_cast<int64_t>(broadcastDimensions.size()))
+    llvm::report_fatal_error(
+        "expected broadcastDimensions size to match operand rank");
+  // Use RankedTensorType::get rather than type.clone(targetShape) so any
+  // operand encoding (such as bounded-shape bounds of a different rank)
+  // is not copied onto the static target shape.
+  auto resultType = RankedTensorType::get(targetShape, type.getElementType());
+  return stablehlo::BroadcastInDim(resultType, operand, broadcastDimensions);
+}
+
+MlirOp Slice(const MlirOp& operand, ArrayRef<int64_t> startIndices,
+             ArrayRef<int64_t> limitIndices) {
+  if (startIndices.size() != limitIndices.size())
+    llvm::report_fatal_error(
+        "expected startIndices and limitIndices to have the same size");
+  SmallVector<int64_t> strides(startIndices.size(), 1);
+  return stablehlo::Slice(operand, startIndices, limitIndices, strides);
 }
 
 SmallVector<MlirOp> Arguments(RegionBuilder& rb, WhileOp op) {

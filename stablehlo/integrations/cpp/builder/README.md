@@ -71,12 +71,12 @@ that can be used in a cc_library target:
 
 ```cpp
 $ bazel build -- //stablehlo/integrations/cpp/builder:stablehlo_builder_inc_filegroup
-MlirOp Abs(MlirOp &operand);
-MlirOp Add(MlirOp &lhs, MlirOp &rhs);
+MlirOp Abs(const MlirOp &operand);
+MlirOp Add(const MlirOp &lhs, const MlirOp &rhs);
 MlirOp AfterAll(MlirBuilder &builder, ArrayRef<MlirOp> inputs);
 ...
-MlirOp BitcastConvert(Type resultType, MlirOp &operand);
-MlirOp BroadcastInDim(Type resultType, MlirOp &operand, ::llvm::ArrayRef<int64_t> broadcast_dimensions);
+MlirOp BitcastConvert(Type resultType, const MlirOp &operand);
+MlirOp BroadcastInDim(Type resultType, const MlirOp &operand, ::llvm::ArrayRef<int64_t> broadcast_dimensions);
 ...
 ```
 
