@@ -200,7 +200,7 @@ MlirOp DotGeneral(MlirOp lhs, MlirOp rhs, DotDimensionNumbersAttr dotDimsAttr,
                                precisionConfig);
 }
 
-MlirOp DotGeneral(Type resultType, MlirOp& lhs, MlirOp& rhs,
+MlirOp DotGeneral(Type resultType, const MlirOp& lhs, const MlirOp& rhs,
                   DotDimensionNumbersAttr dot_dimension_numbers,
                   ArrayAttr precision_config, DotAlgorithmAttr algorithm) {
   return lhs.getBuilder().create<DotGeneralOp>(

@@ -10,7 +10,7 @@ Creates a new [`chlo.acos`](https://openxla.org/stablehlo/generated/chlo#chloaco
 operation.
 
 ```c++
-MlirOp Acos(MlirOp &operand);
+MlirOp Acos(const MlirOp &operand);
 ```
 
 ### `chlo::AcoshOp`
@@ -19,7 +19,7 @@ Creates a new [`chlo.acosh`](https://openxla.org/stablehlo/generated/chlo#chloac
 operation.
 
 ```c++
-MlirOp Acosh(MlirOp &operand);
+MlirOp Acosh(const MlirOp &operand);
 ```
 
 ### `chlo::AsinAcosKernelOp`
@@ -28,7 +28,7 @@ Creates a new [`chlo._asin_acos_kernel`](https://openxla.org/stablehlo/generated
 operation.
 
 ```c++
-MlirOp AsinAcosKernel(MlirOp &operand);
+MlirOp AsinAcosKernel(const MlirOp &operand);
 ```
 
 ### `chlo::AsinOp`
@@ -37,7 +37,7 @@ Creates a new [`chlo.asin`](https://openxla.org/stablehlo/generated/chlo#chloasi
 operation.
 
 ```c++
-MlirOp Asin(MlirOp &operand);
+MlirOp Asin(const MlirOp &operand);
 ```
 
 ### `chlo::AsinhOp`
@@ -46,7 +46,7 @@ Creates a new [`chlo.asinh`](https://openxla.org/stablehlo/generated/chlo#chloas
 operation.
 
 ```c++
-MlirOp Asinh(MlirOp &operand);
+MlirOp Asinh(const MlirOp &operand);
 ```
 
 ### `chlo::AtanOp`
@@ -55,7 +55,7 @@ Creates a new [`chlo.atan`](https://openxla.org/stablehlo/generated/chlo#chloata
 operation.
 
 ```c++
-MlirOp Atan(MlirOp &operand);
+MlirOp Atan(const MlirOp &operand);
 ```
 
 ### `chlo::AtanhOp`
@@ -64,7 +64,7 @@ Creates a new [`chlo.atanh`](https://openxla.org/stablehlo/generated/chlo#chloat
 operation.
 
 ```c++
-MlirOp Atanh(MlirOp &operand);
+MlirOp Atanh(const MlirOp &operand);
 ```
 
 ### `chlo::BesselI1eOp`
@@ -73,7 +73,7 @@ Creates a new [`chlo.bessel_i1e`](https://openxla.org/stablehlo/generated/chlo#c
 operation.
 
 ```c++
-MlirOp BesselI1e(MlirOp &operand);
+MlirOp BesselI1e(const MlirOp &operand);
 ```
 
 ### `chlo::BroadcastAddOp`
@@ -82,7 +82,7 @@ Creates a new [`chlo.broadcast_add`](https://openxla.org/stablehlo/generated/chl
 operation.
 
 ```c++
-MlirOp BroadcastAdd(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastAdd(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastAndOp`
@@ -91,7 +91,7 @@ Creates a new [`chlo.broadcast_and`](https://openxla.org/stablehlo/generated/chl
 operation.
 
 ```c++
-MlirOp BroadcastAnd(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastAnd(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastAtan2Op`
@@ -100,7 +100,7 @@ Creates a new [`chlo.broadcast_atan2`](https://openxla.org/stablehlo/generated/c
 operation.
 
 ```c++
-MlirOp BroadcastAtan2(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastAtan2(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastCompareOp`
@@ -109,7 +109,7 @@ Creates a new [`chlo.broadcast_compare`](https://openxla.org/stablehlo/generated
 operation.
 
 ```c++
-MlirOp BroadcastCompare(MlirOp &lhs, MlirOp &rhs, ::mlir::chlo::ComparisonDirection comparison_direction, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {}, /*optional*/::mlir::chlo::ComparisonTypeAttr compare_type = {});
+MlirOp BroadcastCompare(const MlirOp &lhs, const MlirOp &rhs, ::mlir::chlo::ComparisonDirection comparison_direction, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {}, /*optional*/::mlir::chlo::ComparisonTypeAttr compare_type = {});
 ```
 
 ### `chlo::BroadcastComplexOp`
@@ -118,7 +118,7 @@ Creates a new [`chlo.broadcast_complex`](https://openxla.org/stablehlo/generated
 operation.
 
 ```c++
-MlirOp BroadcastComplex(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastComplex(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastDivOp`
@@ -127,7 +127,7 @@ Creates a new [`chlo.broadcast_divide`](https://openxla.org/stablehlo/generated/
 operation.
 
 ```c++
-MlirOp BroadcastDiv(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastDiv(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastMaxOp`
@@ -136,7 +136,7 @@ Creates a new [`chlo.broadcast_maximum`](https://openxla.org/stablehlo/generated
 operation.
 
 ```c++
-MlirOp BroadcastMax(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastMax(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastMinOp`
@@ -145,7 +145,7 @@ Creates a new [`chlo.broadcast_minimum`](https://openxla.org/stablehlo/generated
 operation.
 
 ```c++
-MlirOp BroadcastMin(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastMin(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastMulOp`
@@ -154,7 +154,7 @@ Creates a new [`chlo.broadcast_multiply`](https://openxla.org/stablehlo/generate
 operation.
 
 ```c++
-MlirOp BroadcastMul(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastMul(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastNextAfterOp`
@@ -163,7 +163,7 @@ Creates a new [`chlo.broadcast_next_after`](https://openxla.org/stablehlo/genera
 operation.
 
 ```c++
-MlirOp BroadcastNextAfter(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastNextAfter(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastOrOp`
@@ -172,7 +172,7 @@ Creates a new [`chlo.broadcast_or`](https://openxla.org/stablehlo/generated/chlo
 operation.
 
 ```c++
-MlirOp BroadcastOr(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastOr(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastPolygammaOp`
@@ -181,7 +181,7 @@ Creates a new [`chlo.broadcast_polygamma`](https://openxla.org/stablehlo/generat
 operation.
 
 ```c++
-MlirOp BroadcastPolygamma(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastPolygamma(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastPowOp`
@@ -190,7 +190,7 @@ Creates a new [`chlo.broadcast_power`](https://openxla.org/stablehlo/generated/c
 operation.
 
 ```c++
-MlirOp BroadcastPow(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastPow(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastRemOp`
@@ -199,7 +199,7 @@ Creates a new [`chlo.broadcast_remainder`](https://openxla.org/stablehlo/generat
 operation.
 
 ```c++
-MlirOp BroadcastRem(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastRem(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastSelectOp`
@@ -208,7 +208,7 @@ Creates a new [`chlo.broadcast_select`](https://openxla.org/stablehlo/generated/
 operation.
 
 ```c++
-MlirOp BroadcastSelect(MlirOp &pred, MlirOp &on_true, MlirOp &on_false);
+MlirOp BroadcastSelect(const MlirOp &pred, const MlirOp &on_true, const MlirOp &on_false);
 ```
 
 ### `chlo::BroadcastShiftLeftOp`
@@ -217,7 +217,7 @@ Creates a new [`chlo.broadcast_shift_left`](https://openxla.org/stablehlo/genera
 operation.
 
 ```c++
-MlirOp BroadcastShiftLeft(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastShiftLeft(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastShiftRightArithmeticOp`
@@ -226,7 +226,7 @@ Creates a new [`chlo.broadcast_shift_right_arithmetic`](https://openxla.org/stab
 operation.
 
 ```c++
-MlirOp BroadcastShiftRightArithmetic(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastShiftRightArithmetic(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastShiftRightLogicalOp`
@@ -235,7 +235,7 @@ Creates a new [`chlo.broadcast_shift_right_logical`](https://openxla.org/stableh
 operation.
 
 ```c++
-MlirOp BroadcastShiftRightLogical(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastShiftRightLogical(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastSubOp`
@@ -244,7 +244,7 @@ Creates a new [`chlo.broadcast_subtract`](https://openxla.org/stablehlo/generate
 operation.
 
 ```c++
-MlirOp BroadcastSub(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastSub(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastXorOp`
@@ -253,7 +253,7 @@ Creates a new [`chlo.broadcast_xor`](https://openxla.org/stablehlo/generated/chl
 operation.
 
 ```c++
-MlirOp BroadcastXor(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastXor(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::BroadcastZetaOp`
@@ -262,7 +262,7 @@ Creates a new [`chlo.broadcast_zeta`](https://openxla.org/stablehlo/generated/ch
 operation.
 
 ```c++
-MlirOp BroadcastZeta(MlirOp &lhs, MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
+MlirOp BroadcastZeta(const MlirOp &lhs, const MlirOp &rhs, /*optional*/::mlir::DenseI64ArrayAttr broadcast_dimensions = {});
 ```
 
 ### `chlo::ConjOp`
@@ -271,7 +271,7 @@ Creates a new [`chlo.conj`](https://openxla.org/stablehlo/generated/chlo#chlocon
 operation.
 
 ```c++
-MlirOp Conj(MlirOp &operand);
+MlirOp Conj(const MlirOp &operand);
 ```
 
 ### `chlo::ConstantOp`
@@ -289,7 +289,7 @@ Creates a new [`chlo.cosh`](https://openxla.org/stablehlo/generated/chlo#chlocos
 operation.
 
 ```c++
-MlirOp Cosh(MlirOp &operand);
+MlirOp Cosh(const MlirOp &operand);
 ```
 
 ### `chlo::DigammaOp`
@@ -298,7 +298,7 @@ Creates a new [`chlo.digamma`](https://openxla.org/stablehlo/generated/chlo#chlo
 operation.
 
 ```c++
-MlirOp Digamma(MlirOp &operand);
+MlirOp Digamma(const MlirOp &operand);
 ```
 
 ### `chlo::ErfInvOp`
@@ -307,7 +307,7 @@ Creates a new [`chlo.erf_inv`](https://openxla.org/stablehlo/generated/chlo#chlo
 operation.
 
 ```c++
-MlirOp ErfInv(MlirOp &operand);
+MlirOp ErfInv(const MlirOp &operand);
 ```
 
 ### `chlo::ErfOp`
@@ -316,7 +316,7 @@ Creates a new [`chlo.erf`](https://openxla.org/stablehlo/generated/chlo#chloerf_
 operation.
 
 ```c++
-MlirOp Erf(MlirOp &operand);
+MlirOp Erf(const MlirOp &operand);
 ```
 
 ### `chlo::ErfcOp`
@@ -325,7 +325,7 @@ Creates a new [`chlo.erfc`](https://openxla.org/stablehlo/generated/chlo#chloerf
 operation.
 
 ```c++
-MlirOp Erfc(MlirOp &operand);
+MlirOp Erfc(const MlirOp &operand);
 ```
 
 ### `chlo::IsInfOp`
@@ -334,7 +334,7 @@ Creates a new [`chlo.is_inf`](https://openxla.org/stablehlo/generated/chlo#chloi
 operation.
 
 ```c++
-MlirOp IsInf(MlirOp &operand);
+MlirOp IsInf(const MlirOp &operand);
 ```
 
 ### `chlo::IsNegInfOp`
@@ -343,7 +343,7 @@ Creates a new [`chlo.is_neg_inf`](https://openxla.org/stablehlo/generated/chlo#c
 operation.
 
 ```c++
-MlirOp IsNegInf(MlirOp &operand);
+MlirOp IsNegInf(const MlirOp &operand);
 ```
 
 ### `chlo::IsPosInfOp`
@@ -352,7 +352,7 @@ Creates a new [`chlo.is_pos_inf`](https://openxla.org/stablehlo/generated/chlo#c
 operation.
 
 ```c++
-MlirOp IsPosInf(MlirOp &operand);
+MlirOp IsPosInf(const MlirOp &operand);
 ```
 
 ### `chlo::LgammaOp`
@@ -361,7 +361,7 @@ Creates a new [`chlo.lgamma`](https://openxla.org/stablehlo/generated/chlo#chlol
 operation.
 
 ```c++
-MlirOp Lgamma(MlirOp &operand);
+MlirOp Lgamma(const MlirOp &operand);
 ```
 
 ### `chlo::MulhiOp`
@@ -370,7 +370,7 @@ Creates a new [`chlo.mulhi`](https://openxla.org/stablehlo/generated/chlo#chlomu
 operation.
 
 ```c++
-MlirOp Mulhi(MlirOp &lhs, MlirOp &rhs);
+MlirOp Mulhi(const MlirOp &lhs, const MlirOp &rhs);
 ```
 
 ### `chlo::NextAfterOp`
@@ -379,7 +379,7 @@ Creates a new [`chlo.next_after`](https://openxla.org/stablehlo/generated/chlo#c
 operation.
 
 ```c++
-MlirOp NextAfter(MlirOp &x, MlirOp &y);
+MlirOp NextAfter(const MlirOp &x, const MlirOp &y);
 ```
 
 ### `chlo::PolygammaOp`
@@ -388,7 +388,7 @@ Creates a new [`chlo.polygamma`](https://openxla.org/stablehlo/generated/chlo#ch
 operation.
 
 ```c++
-MlirOp Polygamma(MlirOp &n, MlirOp &x);
+MlirOp Polygamma(const MlirOp &n, const MlirOp &x);
 ```
 
 ### `chlo::RaggedDotOp`
@@ -397,7 +397,7 @@ Creates a new [`chlo.ragged_dot`](https://openxla.org/stablehlo/generated/chlo#c
 operation.
 
 ```c++
-MlirOp RaggedDot(Type resultType, MlirOp &lhs, MlirOp &rhs, MlirOp &group_sizes, ::mlir::chlo::RaggedDotDimensionNumbersAttr ragged_dot_dimension_numbers, /*optional*/::mlir::ArrayAttr precision_config = {});
+MlirOp RaggedDot(Type resultType, const MlirOp &lhs, const MlirOp &rhs, const MlirOp &group_sizes, ::mlir::chlo::RaggedDotDimensionNumbersAttr ragged_dot_dimension_numbers, /*optional*/::mlir::ArrayAttr precision_config = {});
 ```
 
 ### `chlo::SinhOp`
@@ -406,7 +406,7 @@ Creates a new [`chlo.sinh`](https://openxla.org/stablehlo/generated/chlo#chlosin
 operation.
 
 ```c++
-MlirOp Sinh(MlirOp &operand);
+MlirOp Sinh(const MlirOp &operand);
 ```
 
 ### `chlo::SquareOp`
@@ -415,7 +415,7 @@ Creates a new [`chlo.square`](https://openxla.org/stablehlo/generated/chlo#chlos
 operation.
 
 ```c++
-MlirOp Square(MlirOp &operand);
+MlirOp Square(const MlirOp &operand);
 ```
 
 ### `chlo::TanOp`
@@ -424,7 +424,7 @@ Creates a new [`chlo.tan`](https://openxla.org/stablehlo/generated/chlo#chlotan_
 operation.
 
 ```c++
-MlirOp Tan(MlirOp &operand);
+MlirOp Tan(const MlirOp &operand);
 ```
 
 ### `chlo::TopKOp`
@@ -433,7 +433,7 @@ Creates a new [`chlo.top_k`](https://openxla.org/stablehlo/generated/chlo#chloto
 operation.
 
 ```c++
-SmallVector<MlirOp, 2> TopK(MlirOp &operand, uint64_t k, /*optional*/bool is_stable = true);
+SmallVector<MlirOp, 2> TopK(const MlirOp &operand, uint64_t k, /*optional*/bool is_stable = true);
 ```
 
 ### `chlo::ZetaOp`
@@ -442,7 +442,7 @@ Creates a new [`chlo.zeta`](https://openxla.org/stablehlo/generated/chlo#chlozet
 operation.
 
 ```c++
-MlirOp Zeta(MlirOp &x, MlirOp &q);
+MlirOp Zeta(const MlirOp &x, const MlirOp &q);
 ```
 
 ## Skipped Operations

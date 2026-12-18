@@ -27,6 +27,7 @@ limitations under the License.
 #include "mlir/IR/Location.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/IR/OwningOpRef.h"
+#include "mlir/IR/TypeRange.h"
 #include "mlir/IR/Value.h"
 #include "mlir/IR/ValueRange.h"
 #include "mlir/Support/LLVM.h"
@@ -44,10 +45,10 @@ class MlirOp {
   MlirOp() : builder_(), value_() {}
   MlirOp(MlirBuilder& builder, Value value)
       : builder_(&builder), value_(value) {}
-  MlirBuilder& getBuilder() { return *builder_; }
+  MlirBuilder& getBuilder() const { return *builder_; }
   Value getValue() const { return value_; }
   Type getType() const { return value_.getType(); }
-  MLIRContext& getContext() { return *value_.getContext(); }
+  MLIRContext& getContext() const { return *value_.getContext(); }
 
   // Op is only invalid if default constructor is used.
   // This is needed for conditionals, create a placeholder and set in if/else.
@@ -76,9 +77,9 @@ class MlirBuilder {
       : builder_(builder), loc_(loc) {}
 
   MlirBuilder(const MlirBuilder&) = delete;
-  MLIRContext& getContext() { return *builder_.getContext(); }
+  MLIRContext& getContext() const { return *builder_.getContext(); }
   OpBuilder& getOpBuilder() { return builder_; }
-  Location getLoc() { return loc_; }
+  Location getLoc() const { return loc_; }
   void setLoc(Location loc) { loc_ = loc; }
 
   // Forward to generated op builder using existing location / context.
@@ -247,7 +248,7 @@ SmallVector<Value> unwrap(ArrayRef<MlirOp> values);
 SmallVector<MlirOp> wrap(MlirBuilder& builder, ValueRange values);
 
 // Change the builder associated with the MlirOp value.
-MlirOp swap(MlirBuilder& builder, MlirOp& value);
+MlirOp swap(MlirBuilder& builder, const MlirOp& value);
 
 // RAII class for temporarily changing the builder location.
 class ScopedBuilderLocation {
@@ -265,6 +266,79 @@ class ScopedBuilderLocation {
   MlirBuilder& builder_;
   const Location prev_;
 };
+
+// RAII guard that temporarily redirects an MlirBuilder's insertion point into
+// a Region or Block and restores the previous insertion point on scope exit.
+// Unlike RegionBuilder, this mutates the existing builder in place so MlirOp
+// handles created in outer scopes emit inside the active region without swap().
+class ScopedRegion {
+ public:
+  // Targets `region`'s entry block (`region.front()`, creating an entry block
+  // if `region` is empty) and sets the insertion point to the end of that
+  // block (unlike `RegionBuilder`, which uses `setInsertionPointToStart`), so
+  // re-entering an existing region appends in order.
+  ScopedRegion(MlirBuilder& builder, Region& region)
+      : builder_(builder),
+        guard_(builder.getOpBuilder()),
+        region_(&region),
+        block_(nullptr) {
+    block_ = region.getBlocks().empty()
+                 ? builder_.getOpBuilder().createBlock(&region)
+                 : &region.getBlocks().front();
+    builder_.getOpBuilder().setInsertionPointToEnd(block_);
+  }
+
+  // Redirects `builder` to the end of `block`, which must already be attached
+  // to a region.
+  ScopedRegion(MlirBuilder& builder, Block& block)
+      : builder_(builder),
+        guard_(builder.getOpBuilder()),
+        region_(block.getParent()),
+        block_(&block) {
+    if (!region_)
+      llvm::report_fatal_error(
+          "ScopedRegion requires block to be attached to a region");
+    builder_.getOpBuilder().setInsertionPointToEnd(block_);
+  }
+
+  ScopedRegion(const ScopedRegion&) = delete;
+  ScopedRegion& operator=(const ScopedRegion&) = delete;
+
+  MlirBuilder& getBuilder() const { return builder_; }
+  Region& getRegion() const { return *region_; }
+  Block& getBlock() const { return *block_; }
+
+  template <typename OpTy>
+  OpTy getOp() const {
+    return region_->getParentOfType<OpTy>();
+  }
+
+  MlirOp addArgument(Type type) {
+    return MlirOp(builder_, block_->addArgument(type, builder_.getLoc()));
+  }
+
+  SmallVector<MlirOp> addArguments(TypeRange types) {
+    SmallVector<MlirOp> args;
+    args.reserve(types.size());
+    for (Type type : types) {
+      args.push_back(addArgument(type));
+    }
+    return args;
+  }
+
+  SmallVector<MlirOp> getArguments() const {
+    return wrap(builder_, block_->getArguments());
+  }
+
+ private:
+  MlirBuilder& builder_;
+  OpBuilder::InsertionGuard guard_;
+  Region* region_;
+  Block* block_;
+};
+
+// Add an argument to the scoped region's active block.
+MlirOp Argument(ScopedRegion& sr, Type type);
 
 }  // namespace mlir
 

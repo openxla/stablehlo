@@ -242,6 +242,39 @@ TEST(MlirBuilderTest, DotGeneralOpExplicitResultType) {
   EXPECT_EQ(expected, debugString(*module));
 }
 
+TEST(MlirBuilderTest, DotGeneralOpExplicitResultTypeConstAndChained) {
+  std::string expected = R"mlir(module {
+  func.func @main(%arg0: tensor<2x3xi8>, %arg1: tensor<3x4xi8>) -> tensor<2x4xi32> {
+    %0 = stablehlo.negate %arg1 : tensor<3x4xi8>
+    %1 = stablehlo.negate %arg0 : tensor<2x3xi8>
+    %2 = stablehlo.dot_general %1, %0, contracting_dims = [1] x [0] : (tensor<2x3xi8>, tensor<3x4xi8>) -> tensor<2x4xi32>
+    return %2 : tensor<2x4xi32>
+  }
+})mlir";
+
+  StablehloModuleBuilder mb;
+  {  // Build Main Func
+    func::FunctionBuilder fb(mb.get(), "main");
+    auto& ctx = fb.getContext();
+    const MlirOp arg0 =
+        func::Argument(fb, makeTensorType(ctx, {2, 3}, ElementType::I8));
+    const MlirOp arg1 =
+        func::Argument(fb, makeTensorType(ctx, {3, 4}, ElementType::I8));
+    const MlirOp negArg1 = stablehlo::Neg(arg1);
+    auto dotDimsAttr = DotDimensionNumbersAttr::get(
+        &ctx, /*lhsBatchingDimensions=*/{}, /*rhsBatchingDimensions=*/{},
+        /*lhsContractingDimensions=*/{1}, /*rhsContractingDimensions=*/{0});
+    auto resultType = makeTensorType(ctx, {2, 4}, ElementType::I32);
+    auto dot = stablehlo::DotGeneral(resultType, stablehlo::Neg(arg0), negArg1,
+                                     dotDimsAttr);
+    func::Return(fb, dot);
+  }
+
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_TRUE(succeeded(mlir::verify(*module)));
+  EXPECT_EQ(expected, debugString(*module));
+}
+
 TEST(MlirBuilderTest, IotaLikeStatic) {
   std::string expected = R"mlir(module {
   func.func @main(%arg0: tensor<2x3xi64>) -> tensor<2x3xi64> {
