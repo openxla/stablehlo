@@ -28,6 +28,8 @@ MlirOp Argument(RegionBuilder& rb, Type type) {
   return MlirOp(rb, rb.getRegion().addArgument(type, rb.getLoc()));
 }
 
+MlirOp Argument(ScopedRegion& sr, Type type) { return sr.addArgument(type); }
+
 Value unwrap(MlirOp const& value) { return value.getValue(); }
 
 SmallVector<Value> unwrap(ArrayRef<MlirOp> values) {
@@ -48,7 +50,7 @@ SmallVector<MlirOp> wrap(MlirBuilder& builder, ValueRange values) {
   return ret;
 }
 
-MlirOp swap(MlirBuilder& builder, MlirOp& value) {
+MlirOp swap(MlirBuilder& builder, const MlirOp& value) {
   return MlirOp(builder, value.getValue());
 }
 

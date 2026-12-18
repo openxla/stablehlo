@@ -282,8 +282,8 @@ class OpBuilderEmitter {
       parameters.push_back(params.outputShape.value());
     }
     for (auto& operand : params.operands) {
-      parameters.push_back(
-          MethodParameter("MlirOp &", "unwrap(" + operand.getName() + ")"));
+      parameters.push_back(MethodParameter(
+          "const MlirOp &", "unwrap(" + operand.getName() + ")"));
     }
     // Skip regions, not used in builder calls.
     parameters.append(params.attributes);
@@ -341,7 +341,7 @@ std::string OpBuilderEmitter::getReturnType() {
 }
 
 // Get operand params:
-//   Operand -> MlirOp &
+//   Operand -> const MlirOp &
 //   Optional Operand -> std::optional<MlirOp>
 //   Variadic Operand -> ArrayRef<MlirOp>
 SmallVector<MethodParameter> OpBuilderEmitter::getOperandParameters() {
@@ -358,7 +358,7 @@ SmallVector<MethodParameter> OpBuilderEmitter::getOperandParameters() {
       continue;
     }
     // Regular operand.
-    parameters.emplace_back("MlirOp &", operand.name);
+    parameters.emplace_back("const MlirOp &", operand.name);
   }
   return parameters;
 }

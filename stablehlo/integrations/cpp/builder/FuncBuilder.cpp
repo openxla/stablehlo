@@ -59,10 +59,6 @@ MlirOp Argument(FunctionBuilder& fb, Type type) {
   return swap(fb, arg);
 }
 
-void Return(FunctionBuilder& fb, MlirOp& value) {
-  return Return(fb, ArrayRef<MlirOp>{value});
-}
-
 void Return(FunctionBuilder& fb, ArrayRef<MlirOp> values) {
   RegionBuilder rb = fb.getRegionBuilder();
   Return(rb, values);

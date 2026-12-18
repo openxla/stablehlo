@@ -38,7 +38,6 @@ class FunctionBuilder;
 
 // Functional wrappers for use in builder methods.
 MlirOp Argument(FunctionBuilder& fb, Type type);
-void Return(FunctionBuilder& fb, MlirOp& value);
 void Return(FunctionBuilder& fb, ArrayRef<MlirOp> values);
 
 // TODO: Do we need RegionOpBuilder? Region ops may be too custom to benefit
