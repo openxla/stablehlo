@@ -40,6 +40,7 @@ limitations under the License.
 #include "mlir/IR/Matchers.h"
 #include "mlir/IR/OpDefinition.h"
 #include "mlir/IR/Operation.h"
+#include "mlir/IR/OwningOpRef.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/IR/Types.h"
@@ -67,6 +68,15 @@ namespace stablehlo {
 
 #define GEN_PASS_DEF_STABLEHLOREFINESHAPESPASS
 #include "stablehlo/transforms/Passes.h.inc"
+
+// StableHLO, CHLO, SDY and MPMD accept more specific operand types. Calls
+// and returns have dedicated patterns for interprocedural refinement.
+static bool supportsRefinement(Operation* user) {
+  return isa<chlo::ChloDialect, StablehloDialect>(user->getDialect()) ||
+         user->getDialect()->getNamespace() == "sdy" ||
+         user->getDialect()->getNamespace() == "mpmd" ||
+         isa<func::ReturnOp, func::CallOp>(user);
+}
 
 LogicalResult refineValues(PatternRewriter& rewriter, Operation* op,
                            ValueRange values, TypeRange types) {
@@ -112,24 +122,7 @@ LogicalResult refineValues(PatternRewriter& rewriter, Operation* op,
     // Check whether the users of this value are ready for the type of the
     // value to be refined.
     for (Operation* user : value.getUsers()) {
-      // CHLO and StableHLO ops are designed to support type refinements of
-      // their operands and results. Any operand type in these ops can change
-      // within what's supported by `inferMostSpecificType` without breaking
-      // verification of the op.
-      if (isa<chlo::ChloDialect, StablehloDialect>(user->getDialect()))
-        continue;
-      if (user->getDialect()->getNamespace() == "sdy" ||
-          user->getDialect()->getNamespace() == "mpmd")
-        continue;
-
-      // Simply changing operand type of `func.return` won't work because
-      // that won't update the FunctionType of the enclosing `func.func`.
-      if (isa<func::ReturnOp>(user)) continue;
-      if (isa<func::CallOp>(user)) continue;
-
-      // Unlike in TensorFlow's type inference pass, here we work only with
-      // allowlisted ops to focus our support on well-defined semantics of
-      // StableHLO programs.
+      if (supportsRefinement(user)) continue;
       return rewriter.notifyMatchFailure(op, [&](Diagnostic& diag) {
         diag << "unsupported refinement: tried to refine " << value.getType()
              << " to " << refinedType << " for user " << user;
@@ -444,7 +437,22 @@ class RefineShapeState {
       func::FuncOp entryFunction,
       std::optional<AdditionalShapeRefinementPatternsFn> additionalPatternsFn)
       : functionEffects(entryFunction),
-        additionalPatternsFn(additionalPatternsFn) {}
+        additionalPatternsFn(additionalPatternsFn) {
+    // Save the original body before ordinary calls can drop dimension
+    // arguments or a single composite can refine its operands in stages.
+    auto module = entryFunction->getParentOfType<ModuleOp>();
+    if (!module) {
+      return;
+    }
+    module.walk([&](CompositeOp op) {
+      auto callee = SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(
+          op, op.getDecompositionAttr());
+      if (!callee || decompositionTemplates.contains(callee)) {
+        return;
+      }
+      decompositionTemplates.try_emplace(callee, callee.clone());
+    });
+  }
 
   enum class RefinementState {
     NOT_ALREADY_REFINED,
@@ -457,7 +465,14 @@ class RefineShapeState {
   // state that specifies whether the function has already been refined.
   FailureOr<RefinementState> validateFunctionRefinement(RefinementKey key) {
     func::FuncOp func = key.getFunc();
-    StringRef funcName = func.getName();
+    StringRef funcName = getOriginalDecomposition(func).getName();
+
+    // Specializations of the same decomposition must not bypass the recursion
+    // check by introducing fresh function symbols.
+    if (llvm::is_contained(functionsBeingRefined, funcName)) {
+      return func.emitOpError()
+             << "Function " << funcName << " is being refined recursively\n";
+    }
 
     auto found = refinementContexts.find(func);
     if (found == refinementContexts.end())
@@ -482,11 +497,6 @@ class RefineShapeState {
         prevKey.getAllNonGlobalConstantArgumentTypes(context))
       return emitDifferentRefinementContextError(key.getFunc(), key, prevKey);
 
-    // Don't allow recursive refinement.
-    if (llvm::is_contained(functionsBeingRefined, funcName))
-      return func.emitOpError()
-             << "Function " << funcName << " is being refined recursively\n";
-
     return RefinementState::ALREADY_REFINED;
   }
 
@@ -494,16 +504,18 @@ class RefineShapeState {
   // Callers must call `finishFunctionRefinement` when done.
   [[nodiscard]] auto createScopedFunctionRefinement(RefinementKey& key) {
     func::FuncOp func = key.getFunc();
-    auto funcName = func.getName();
+    auto funcName = getOriginalDecomposition(func).getName();
     functionsBeingRefined.push_back(funcName);
     refinementContexts.try_emplace(func, key);
     // Return a cleanup function that will pop the function from the stack
     // when it goes out of scope. This can only use values that will have the
     // same lifetime as cleanup fn. In this case, `this` and `key` are safe.
     return llvm::scope_exit([this, &key]() {
-      if (key.getFunc().getName() != functionsBeingRefined.back())
+      if (getOriginalDecomposition(key.getFunc()).getName() !=
+          functionsBeingRefined.back()) {
         llvm::report_fatal_error(
             "Stack mismatch in createScopedFunctionRefinement");
+      }
       functionsBeingRefined.pop_back();
     });
   }
@@ -517,7 +529,92 @@ class RefineShapeState {
     return functionEffects.isMemoryEffectFree(func);
   }
 
+  FailureOr<func::FuncOp> getCompositeDecomposition(
+      CompositeOp op, const SmallVector<DenseIntElementsAttr>& constants) {
+    auto module = op->getParentOfType<ModuleOp>();
+    auto callee = SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(
+        op, op.getDecompositionAttr());
+    if (!callee) {
+      return op.emitOpError("cannot resolve decomposition function");
+    }
+    auto original = getOriginalDecomposition(callee);
+    if (llvm::is_contained(functionsBeingRefined, original.getName())) {
+      return original.emitOpError() << "Function " << original.getName()
+                                    << " is being refined recursively\n";
+    }
+    if (!callee.getBody().hasOneBlock()) {
+      return callee.emitOpError("must have exactly one block");
+    }
+
+    SmallVector<Type> argumentTypes = llvm::to_vector(op.getOperandTypes());
+    auto& specializations = compositeDecompositions[original];
+    for (const auto& specialization : specializations) {
+      if (specialization.argumentTypes == argumentTypes &&
+          specialization.constants == constants) {
+        return specialization.func;
+      }
+    }
+
+    // Cloning an enclosing decomposition can add users during refinement.
+    // A folded call no longer appears in the symbol uses, but may already
+    // have changed the signature and body of the decomposition.
+    auto uses = SymbolTable::getSymbolUses(callee, module);
+    bool canReuse = uses && !refinementContexts.contains(callee) &&
+                    llvm::none_of(*uses, [](const auto& use) {
+                      return isa<func::CallOp>(use.getUser());
+                    });
+
+    // Static results alone do not imply that dimension constants have
+    // propagated through the body. A call can also drop those arguments.
+    auto isStatic = [](Type t) {
+      auto shaped = dyn_cast<ShapedType>(t);
+      return !shaped || shaped.hasStaticShape();
+    };
+    auto constantUnused = [](auto pair) {
+      auto [arg, constant] = pair;
+      return !constant || arg.use_empty();
+    };
+    bool calleeAlreadyRefined =
+        canReuse && llvm::equal(callee.getArgumentTypes(), argumentTypes) &&
+        llvm::all_of(callee.getResultTypes(), isStatic) &&
+        llvm::all_of(llvm::zip(callee.getArguments(), constants),
+                     constantUnused);
+    if (calleeAlreadyRefined) {
+      specializations.push_back({argumentTypes, constants, callee});
+      return callee;
+    }
+
+    // Only the first specialization of a single-use function is safe in place.
+    if (!canReuse || !specializations.empty() ||
+        !llvm::hasSingleElement(*uses) ||
+        uses->begin()->getUser() != op.getOperation()) {
+      callee = decompositionTemplates.find(original)->second.get().clone();
+      callee.setSymName((original.getName() + ".refined").str());
+      callee.setPrivate();
+      SymbolTable(module).insert(callee);
+      originalDecompositions.try_emplace(callee, original);
+    }
+    specializations.push_back({argumentTypes, constants, callee});
+    return callee;
+  }
+
  private:
+  struct CompositeDecomposition {
+    SmallVector<Type> argumentTypes;
+    SmallVector<DenseIntElementsAttr> constants;
+    func::FuncOp func;
+  };
+
+  func::FuncOp getOriginalDecomposition(func::FuncOp func) const {
+    auto it = originalDecompositions.find(func);
+    return it == originalDecompositions.end() ? func : it->second;
+  }
+
+  DenseMap<func::FuncOp, SmallVector<CompositeDecomposition>>
+      compositeDecompositions;
+  DenseMap<func::FuncOp, func::FuncOp> originalDecompositions;
+  DenseMap<func::FuncOp, OwningOpRef<func::FuncOp>> decompositionTemplates;
+
   FunctionEffectAnalysis functionEffects;
   std::optional<AdditionalShapeRefinementPatternsFn> additionalPatternsFn;
 
@@ -540,8 +637,9 @@ class RefineShapeState {
 };
 
 // Forward declaration
-LogicalResult refineFunction(MLIRContext& context, RefineShapeState& state,
-                             RefinementKey& key);
+LogicalResult refineFunction(
+    MLIRContext& context, RefineShapeState& state, RefinementKey& key,
+    ArrayRef<DenseIntElementsAttr> compositeConstants = {});
 
 // Return a constant attribute for each constant integer-tensor result and
 // std::nullopt for each nonconstant result.
@@ -723,6 +821,63 @@ struct RefineCallOpPattern : public OpRewritePattern<func::CallOp> {
 
     if (callChanged) return success();
     return refineReturnTypes(rewriter, op, callee.getResultTypes());
+  }
+
+ private:
+  RefineShapeState& state;
+};
+
+struct RefineCompositeOpPattern : public OpRewritePattern<CompositeOp> {
+  RefineCompositeOpPattern(MLIRContext* context, RefineShapeState& state)
+      : OpRewritePattern<CompositeOp>(context), state(state) {}
+
+  LogicalResult matchAndRewrite(CompositeOp op,
+                                PatternRewriter& rewriter) const override {
+    // Avoid specializing a function whose new signature cannot be used.
+    for (Value result : op.getResults()) {
+      auto type = dyn_cast<ShapedType>(result.getType());
+      if (type && !type.hasStaticShape() &&
+          !llvm::all_of(result.getUsers(), supportsRefinement))
+        return rewriter.notifyMatchFailure(op, "unsupported result user");
+    }
+
+    SmallVector<DenseIntElementsAttr> constants(op.getNumOperands());
+    bool seenDimension = false;
+    for (auto [i, operand] : llvm::enumerate(op.getOperands())) {
+      if (!seenDimension && isa<TokenType>(operand.getType())) {
+        continue;
+      }
+      seenDimension = true;
+      auto type = dyn_cast<RankedTensorType>(operand.getType());
+      if (!type || type.getRank() != 0 || !type.getElementType().isInteger() ||
+          !matchPattern(operand, m_Constant(&constants[i]))) {
+        break;
+      }
+    }
+
+    auto callee = state.getCompositeDecomposition(op, constants);
+    if (failed(callee)) {
+      return failure();
+    }
+    RefinementKey key(*callee, 0, {}, llvm::to_vector(op.getOperandTypes()));
+    if (failed(refineFunction(*rewriter.getContext(), state, key, constants))) {
+      return failure();
+    }
+
+    bool changed = false;
+    if (!llvm::equal(op.getResultTypes(), callee->getResultTypes())) {
+      if (failed(refineReturnTypes(rewriter, op, callee->getResultTypes())))
+        return failure();
+      changed = true;
+    }
+    if (op.getDecomposition() != callee->getSymName()) {
+      rewriter.modifyOpInPlace(op, [&] {
+        op.setDecompositionAttr(FlatSymbolRefAttr::get(rewriter.getContext(),
+                                                       callee->getSymName()));
+      });
+      changed = true;
+    }
+    return success(changed);
   }
 
  private:
@@ -1200,7 +1355,7 @@ LogicalResult applyShapeRefinementPatterns(func::FuncOp func,
       .setStrictness(GreedyRewriteStrictness::AnyOp);
 
   populateStablehloRefineShapesPatterns(context, &patterns);
-  patterns.add<RefineCallOpPattern>(context, state);
+  patterns.add<RefineCallOpPattern, RefineCompositeOpPattern>(context, state);
 
   // Populate additional patterns for StableHLO extensions.
   state.addAdditionalPatterns(patterns);
@@ -1224,8 +1379,9 @@ LogicalResult applyShapeRefinementPatterns(func::FuncOp func,
   return success();
 }
 
-LogicalResult refineFunction(MLIRContext& context, RefineShapeState& state,
-                             RefinementKey& key) {
+LogicalResult refineFunction(
+    MLIRContext& context, RefineShapeState& state, RefinementKey& key,
+    ArrayRef<DenseIntElementsAttr> compositeConstants) {
   LLVM_DEBUG(llvm::dbgs() << "Refining: " << key.toString() << "\n");
   auto refinementState = state.validateFunctionRefinement(key);
   if (failed(refinementState)) return failure();
@@ -1276,6 +1432,17 @@ LogicalResult refineFunction(MLIRContext& context, RefineShapeState& state,
   if (failed(refineArguments(func, refinedTypes))) return failure();
   LLVM_DEBUG(llvm::dbgs() << "Refined function type for " << func.getName()
                           << ": " << func.getFunctionType() << "\n");
+
+  // Unlike func.call, a composite must keep its dimension arguments. Replace
+  // their uses only after refineArguments has wrapped any type changes, so
+  // even a direct return of a refined argument stays well-typed.
+  builder.setInsertionPointToStart(&func.getBody().front());
+  for (auto [i, constant] : llvm::enumerate(compositeConstants)) {
+    auto arg = func.getArgument(i);
+    if (!constant || arg.use_empty()) continue;
+    auto replacement = ConstantOp::create(builder, arg.getLoc(), constant);
+    arg.replaceAllUsesWith(replacement);
+  }
 
   // Now iterate into the function body and apply refinement patterns.
   if (failed(applyShapeRefinementPatterns(func, state))) return failure();
