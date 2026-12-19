@@ -48,7 +48,7 @@ SmallVector<MlirOp> wrap(MlirBuilder& builder, ValueRange values) {
   return ret;
 }
 
-MlirOp swap(MlirBuilder& builder, MlirOp& value) {
+MlirOp swap(MlirBuilder& builder, const MlirOp& value) {
   return MlirOp(builder, value.getValue());
 }
 

@@ -80,7 +80,7 @@ MlirOp DotGeneral(
 
 // DotGeneral with an explicit result type. Written by hand because the
 // generator skips DotGeneralOp, whose `ext_operands` follow attributes.
-MlirOp DotGeneral(Type resultType, MlirOp& lhs, MlirOp& rhs,
+MlirOp DotGeneral(Type resultType, const MlirOp& lhs, const MlirOp& rhs,
                   DotDimensionNumbersAttr dot_dimension_numbers,
                   ArrayAttr precision_config = {},
                   DotAlgorithmAttr algorithm = {});

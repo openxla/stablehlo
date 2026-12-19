@@ -304,5 +304,51 @@ TEST(FuncBuilderTest, TestCallOp) {
   EXPECT_EQ(expected, debugString(*module));
 }
 
+TEST(MlirBuilderTest, ConstOperandsAndExpressionChaining) {
+  std::string expected = R"(module {
+  func.func @main(%arg0: tensor<2xi64>, %arg1: tensor<2xi64>) -> tensor<2xi64> {
+    %c = stablehlo.constant dense<1> : tensor<i64>
+    %0 = stablehlo.negate %c : tensor<i64>
+    %1 = stablehlo.broadcast_in_dim %0, dims = [] : (tensor<i64>) -> tensor<2xi64>
+    %2 = stablehlo.multiply %arg0, %1 : tensor<2xi64>
+    %3 = stablehlo.add %2, %arg1 : tensor<2xi64>
+    return %3 : tensor<2xi64>
+  }
+  func.func @return_const(%arg0: tensor<2xi64>) -> tensor<2xi64> {
+    %0 = stablehlo.abs %arg0 : tensor<2xi64>
+    return %0 : tensor<2xi64>
+  }
+})";
+
+  StablehloModuleBuilder mb;
+  auto type2xi64 = makeTensorType(mb->getContext(), {2}, ElementType::I64);
+  {
+    func::FunctionBuilder fb(mb.get(), "main");
+    const func::FunctionBuilder& constFb = fb;
+    static_cast<void>(constFb.getContext());
+    static_cast<void>(constFb.getLoc());
+
+    const MlirOp arg0 = func::Argument(fb, type2xi64);
+    const MlirOp arg1 = func::Argument(fb, type2xi64);
+    static_cast<void>(arg0.getBuilder());
+    static_cast<void>(arg0.getContext());
+
+    const MlirOp swapped = swap(fb, arg0);
+    const MlirOp broadcast = stablehlo::BroadcastInDim(
+        type2xi64, stablehlo::Neg(stablehlo::Constant(fb, 1)), {});
+    func::Return(fb, stablehlo::Add(stablehlo::Mul(swapped, broadcast), arg1));
+  }
+  {
+    func::FunctionBuilder fb(mb.get(), "return_const");
+    const MlirOp arg0 = func::Argument(fb, type2xi64);
+    const MlirOp abs = stablehlo::Abs(arg0);
+    func::Return(fb, abs);
+  }
+
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_TRUE(succeeded(mlir::verify(*module)));
+  EXPECT_EQ(expected, debugString(*module));
+}
+
 }  // namespace stablehlo
 }  // namespace mlir

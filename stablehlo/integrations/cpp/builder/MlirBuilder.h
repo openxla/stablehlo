@@ -44,10 +44,10 @@ class MlirOp {
   MlirOp() : builder_(), value_() {}
   MlirOp(MlirBuilder& builder, Value value)
       : builder_(&builder), value_(value) {}
-  MlirBuilder& getBuilder() { return *builder_; }
+  MlirBuilder& getBuilder() const { return *builder_; }
   Value getValue() const { return value_; }
   Type getType() const { return value_.getType(); }
-  MLIRContext& getContext() { return *value_.getContext(); }
+  MLIRContext& getContext() const { return *value_.getContext(); }
 
   // Op is only invalid if default constructor is used.
   // This is needed for conditionals, create a placeholder and set in if/else.
@@ -76,9 +76,9 @@ class MlirBuilder {
       : builder_(builder), loc_(loc) {}
 
   MlirBuilder(const MlirBuilder&) = delete;
-  MLIRContext& getContext() { return *builder_.getContext(); }
+  MLIRContext& getContext() const { return *builder_.getContext(); }
   OpBuilder& getOpBuilder() { return builder_; }
-  Location getLoc() { return loc_; }
+  Location getLoc() const { return loc_; }
   void setLoc(Location loc) { loc_ = loc; }
 
   // Forward to generated op builder using existing location / context.
@@ -247,7 +247,7 @@ SmallVector<Value> unwrap(ArrayRef<MlirOp> values);
 SmallVector<MlirOp> wrap(MlirBuilder& builder, ValueRange values);
 
 // Change the builder associated with the MlirOp value.
-MlirOp swap(MlirBuilder& builder, MlirOp& value);
+MlirOp swap(MlirBuilder& builder, const MlirOp& value);
 
 // RAII class for temporarily changing the builder location.
 class ScopedBuilderLocation {
