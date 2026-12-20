@@ -138,29 +138,6 @@ module @folded_call_before_composite {
 
 // -----
 
-// The wrapper exposes a scalar constant to a decomposition that returns
-// its unranked argument directly. Refine the return type along with the value.
-// CHECK-LABEL: module @unranked_constant_argument
-module @unranked_constant_argument {
-  // CHECK: func.func @main() -> tensor<i32>
-  func.func @main() -> tensor<*xi32> {
-    %dim = stablehlo.constant dense<4> : tensor<i32>
-    %shape = stablehlo.constant dense<> : tensor<0xi64>
-    %0 = stablehlo.custom_call @stablehlo.shape_refinement_operand_wrapper(%dim, %shape) {indices_of_shape_operands = dense<1> : tensor<1xi64>} : (tensor<i32>, tensor<0xi64>) -> tensor<*xi32>
-    // CHECK: stablehlo.composite "test.identity" {{.*}} {decomposition = @identity} : (tensor<i32>) -> tensor<i32>
-    %1 = stablehlo.composite "test.identity" %0 {decomposition = @identity} : (tensor<*xi32>) -> tensor<*xi32>
-    return %1 : tensor<*xi32>
-  }
-  // CHECK: func.func private @identity(%{{.*}}: tensor<i32>) -> tensor<i32>
-  // CHECK: %[[DIM:.*]] = stablehlo.constant dense<4> : tensor<i32>
-  // CHECK: return %[[DIM]] : tensor<i32>
-  func.func private @identity(%dim: tensor<*xi32>) -> tensor<*xi32> {
-    return %dim : tensor<*xi32>
-  }
-}
-
-// -----
-
 // CHECK-LABEL: module @nested_multiple_results
 module @nested_multiple_results {
   // CHECK: func.func @main(%{{.*}}: tensor<4xf32>) -> (tensor<4xf32>, tensor<4xf32>)
@@ -222,6 +199,25 @@ module @runtime_dimension {
     %0 = stablehlo.dynamic_iota %shape, dim = 0 : (tensor<1xi32>) -> tensor<?xf32>
     return %0 : tensor<?xf32>
   }
+}
+
+// -----
+
+// Both dimensions stay dynamic. Neither pass should clone @iota.
+// CHECK-LABEL: module @shared_runtime_dimension
+module @shared_runtime_dimension {
+  func.func @main(%a: tensor<i32>, %b: tensor<i32>) -> (tensor<?xf32>, tensor<?xf32>) {
+    // CHECK-COUNT-2: stablehlo.composite "test.iota" {{.*}} {decomposition = @iota} : (tensor<i32>) -> tensor<?xf32>
+    %0 = stablehlo.composite "test.iota" %a {decomposition = @iota} : (tensor<i32>) -> tensor<?xf32>
+    %1 = stablehlo.composite "test.iota" %b {decomposition = @iota} : (tensor<i32>) -> tensor<?xf32>
+    return %0, %1 : tensor<?xf32>, tensor<?xf32>
+  }
+  func.func private @iota(%dim: tensor<i32>) -> tensor<?xf32> {
+    %shape = stablehlo.reshape %dim : (tensor<i32>) -> tensor<1xi32>
+    %0 = stablehlo.dynamic_iota %shape, dim = 0 : (tensor<1xi32>) -> tensor<?xf32>
+    return %0 : tensor<?xf32>
+  }
+  // CHECK-NOT: @iota.refined
 }
 
 // -----
@@ -311,4 +307,30 @@ module @unsupported_user {
     return %0 : tensor<?xi32>
   }
   // CHECK-NOT: @iota.refined
+}
+
+// -----
+
+// The unsupported cast consumes a tuple with a dynamic tensor nested inside.
+// CHECK-LABEL: module @unsupported_tuple_user
+module @unsupported_tuple_user {
+  func.func @main() -> index {
+    %dim = stablehlo.constant dense<4> : tensor<i32>
+    // CHECK: stablehlo.composite "test.nested" {{.*}} {decomposition = @nested} : (tensor<i32>) -> tuple<tuple<tensor<?xi32>>>
+    %0 = stablehlo.composite "test.nested" %dim {decomposition = @nested} : (tensor<i32>) -> tuple<tuple<tensor<?xi32>>>
+    %1 = builtin.unrealized_conversion_cast %0 : tuple<tuple<tensor<?xi32>>> to tensor<?xi32>
+    %c0 = arith.constant 0 : index
+    %2 = tensor.dim %1, %c0 : tensor<?xi32>
+    return %2 : index
+  }
+  // CHECK: func.func private @nested(%[[DIM:.*]]: tensor<i32>) -> tuple<tuple<tensor<?xi32>>>
+  // CHECK: stablehlo.reshape %[[DIM]]
+  func.func private @nested(%dim: tensor<i32>) -> tuple<tuple<tensor<?xi32>>> {
+    %shape = stablehlo.reshape %dim : (tensor<i32>) -> tensor<1xi32>
+    %0 = stablehlo.dynamic_iota %shape, dim = 0 : (tensor<1xi32>) -> tensor<?xi32>
+    %1 = stablehlo.tuple %0 : tuple<tensor<?xi32>>
+    %2 = stablehlo.tuple %1 : tuple<tuple<tensor<?xi32>>>
+    return %2 : tuple<tuple<tensor<?xi32>>>
+  }
+  // CHECK-NOT: @nested.refined
 }

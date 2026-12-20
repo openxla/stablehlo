@@ -428,6 +428,38 @@ class FunctionEffectAnalysis {
   SymbolTableCollection symbolTables;
 };
 
+bool hasDynamicShape(Type type) {
+  if (auto tuple = dyn_cast<TupleType>(type))
+    return llvm::any_of(tuple.getTypes(), hasDynamicShape);
+  auto shaped = dyn_cast<ShapedType>(type);
+  return shaped && !shaped.hasStaticShape();
+}
+
+bool canRefineCompositeResults(CompositeOp op) {
+  return llvm::all_of(op.getResults(), [](Value result) {
+    return !hasDynamicShape(result.getType()) ||
+           llvm::all_of(result.getUsers(), supportsRefinement);
+  });
+}
+
+// Only leading scalar integer constants after any tokens are dimensions.
+SmallVector<DenseIntElementsAttr> getCompositeConstants(CompositeOp op) {
+  SmallVector<DenseIntElementsAttr> constants(op.getNumOperands());
+  bool seenDimension = false;
+  for (auto [i, operand] : llvm::enumerate(op.getOperands())) {
+    if (!seenDimension && isa<TokenType>(operand.getType())) {
+      continue;
+    }
+    seenDimension = true;
+    auto type = dyn_cast<RankedTensorType>(operand.getType());
+    if (!type || type.getRank() != 0 || !type.getElementType().isInteger() ||
+        !matchPattern(operand, m_Constant(&constants[i]))) {
+      break;
+    }
+  }
+  return constants;
+}
+
 // Per-module state for shape refinement.
 // An entry is Key is <FuncOp, SmallVector<APSInt>, SmallVector<Type>>
 // Which correlates to <func, sym_int_values, arg_types>
@@ -530,7 +562,7 @@ class RefineShapeState {
   }
 
   FailureOr<func::FuncOp> getCompositeDecomposition(
-      CompositeOp op, const SmallVector<DenseIntElementsAttr>& constants) {
+      CompositeOp op, ArrayRef<DenseIntElementsAttr> constants) {
     auto module = op->getParentOfType<ModuleOp>();
     auto callee = SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(
         op, op.getDecompositionAttr());
@@ -550,7 +582,7 @@ class RefineShapeState {
     auto& specializations = compositeDecompositions[original];
     for (const auto& specialization : specializations) {
       if (specialization.argumentTypes == argumentTypes &&
-          specialization.constants == constants) {
+          llvm::equal(specialization.constants, constants)) {
         return specialization.func;
       }
     }
@@ -564,37 +596,46 @@ class RefineShapeState {
                       return isa<func::CallOp>(use.getUser());
                     });
 
-    // Static results alone do not imply that dimension constants have
-    // propagated through the body. A call can also drop those arguments.
-    auto isStatic = [](Type t) {
-      auto shaped = dyn_cast<ShapedType>(t);
-      return !shaped || shaped.hasStaticShape();
+    // A runtime dimension can keep results dynamic across passes. Reuse
+    // the body if all uses will be refined together with the same inputs.
+    auto matchesComposite = [&](const SymbolTable::SymbolUse& use) {
+      auto other = dyn_cast<CompositeOp>(use.getUser());
+      return other && other.getDecomposition() == callee.getSymName() &&
+             other->getParentOfType<func::FuncOp>() ==
+                 op->getParentOfType<func::FuncOp>() &&
+             canRefineCompositeResults(other) &&
+             llvm::equal(other.getOperandTypes(), argumentTypes) &&
+             llvm::equal(getCompositeConstants(other), constants);
     };
+    // Static results alone do not imply that dimension constants have
+    // propagated through the body.
     auto constantUnused = [](auto pair) {
       auto [arg, constant] = pair;
       return !constant || arg.use_empty();
     };
     bool calleeAlreadyRefined =
         canReuse && llvm::equal(callee.getArgumentTypes(), argumentTypes) &&
-        llvm::all_of(callee.getResultTypes(), isStatic) &&
         llvm::all_of(llvm::zip(callee.getArguments(), constants),
-                     constantUnused);
-    if (calleeAlreadyRefined) {
-      specializations.push_back({argumentTypes, constants, callee});
-      return callee;
-    }
+                     constantUnused) &&
+        (llvm::none_of(callee.getResultTypes(), hasDynamicShape) ||
+         llvm::all_of(*uses, matchesComposite));
 
     // Only the first specialization of a single-use function is safe in place.
-    if (!canReuse || !specializations.empty() ||
-        !llvm::hasSingleElement(*uses) ||
-        uses->begin()->getUser() != op.getOperation()) {
-      callee = decompositionTemplates.find(original)->second.get().clone();
+    bool singleUse = canReuse && specializations.empty() &&
+                     llvm::hasSingleElement(*uses) &&
+                     uses->begin()->getUser() == op.getOperation();
+    if (!calleeAlreadyRefined && !singleUse) {
+      // Extension patterns may add decompositions after the initial walk.
+      auto it = decompositionTemplates.find(original);
+      if (it == decompositionTemplates.end()) return failure();
+      callee = it->second.get().clone();
       callee.setSymName((original.getName() + ".refined").str());
       callee.setPrivate();
       SymbolTable(module).insert(callee);
       originalDecompositions.try_emplace(callee, original);
     }
-    specializations.push_back({argumentTypes, constants, callee});
+    specializations.push_back(
+        {argumentTypes, llvm::to_vector(constants), callee});
     return callee;
   }
 
@@ -834,27 +875,10 @@ struct RefineCompositeOpPattern : public OpRewritePattern<CompositeOp> {
   LogicalResult matchAndRewrite(CompositeOp op,
                                 PatternRewriter& rewriter) const override {
     // Avoid specializing a function whose new signature cannot be used.
-    for (Value result : op.getResults()) {
-      auto type = dyn_cast<ShapedType>(result.getType());
-      if (type && !type.hasStaticShape() &&
-          !llvm::all_of(result.getUsers(), supportsRefinement))
-        return rewriter.notifyMatchFailure(op, "unsupported result user");
-    }
+    if (!canRefineCompositeResults(op))
+      return rewriter.notifyMatchFailure(op, "unsupported result user");
 
-    SmallVector<DenseIntElementsAttr> constants(op.getNumOperands());
-    bool seenDimension = false;
-    for (auto [i, operand] : llvm::enumerate(op.getOperands())) {
-      if (!seenDimension && isa<TokenType>(operand.getType())) {
-        continue;
-      }
-      seenDimension = true;
-      auto type = dyn_cast<RankedTensorType>(operand.getType());
-      if (!type || type.getRank() != 0 || !type.getElementType().isInteger() ||
-          !matchPattern(operand, m_Constant(&constants[i]))) {
-        break;
-      }
-    }
-
+    auto constants = getCompositeConstants(op);
     auto callee = state.getCompositeDecomposition(op, constants);
     if (failed(callee)) {
       return failure();
