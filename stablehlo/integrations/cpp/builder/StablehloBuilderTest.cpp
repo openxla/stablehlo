@@ -17,6 +17,9 @@ limitations under the License.
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "mlir/IR/BuiltinAttributes.h"
@@ -1980,6 +1983,161 @@ TEST(MlirBuilderTest, FrontendAttributesOverwrite) {
   }
 
   OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_EQ(expected, debugString(*module));
+}
+
+template <typename T, typename TypeArg, typename = void>
+struct HasTypedScalarConstant : std::false_type {};
+template <typename T, typename TypeArg>
+struct HasTypedScalarConstant<
+    T, TypeArg,
+    std::void_t<decltype(Constant(std::declval<MlirBuilder&>(),
+                                  std::declval<T>(), std::declval<TypeArg>()))>>
+    : std::true_type {};
+
+static_assert(HasTypedScalarConstant<int32_t, Type>::value);
+static_assert(HasTypedScalarConstant<float, Type>::value);
+static_assert(HasTypedScalarConstant<bool, Type>::value);
+static_assert(HasTypedScalarConstant<std::complex<double>, Type>::value);
+static_assert(HasTypedScalarConstant<int32_t, ElementType>::value);
+static_assert(HasTypedScalarConstant<float, ElementType>::value);
+static_assert(HasTypedScalarConstant<bool, ElementType>::value);
+static_assert(HasTypedScalarConstant<std::complex<double>, ElementType>::value);
+static_assert(!HasTypedScalarConstant<std::complex<int>, Type>::value);
+static_assert(!HasTypedScalarConstant<std::complex<int>, ElementType>::value);
+static_assert(!HasTypedScalarConstant<std::vector<int64_t>, Type>::value);
+static_assert(!HasTypedScalarConstant<SmallVector<int64_t>, Type>::value);
+static_assert(!HasTypedScalarConstant<ArrayRef<int64_t>, Type>::value);
+static_assert(
+    !HasTypedScalarConstant<std::vector<int64_t>, ElementType>::value);
+static_assert(
+    !HasTypedScalarConstant<SmallVector<int64_t>, ElementType>::value);
+static_assert(!HasTypedScalarConstant<ArrayRef<int64_t>, ElementType>::value);
+
+TEST(MlirBuilderTest, ConstantTypedScalar) {
+  std::string expected = R"mlir(module {
+  func.func @main() -> (tensor<i64>, tensor<i32>, tensor<f32>, tensor<i1>, tensor<bf16>) {
+    %c = stablehlo.constant dense<1> : tensor<i64>
+    %c_0 = stablehlo.constant dense<7> : tensor<i32>
+    %cst = stablehlo.constant dense<5.000000e-01> : tensor<f32>
+    %c_1 = stablehlo.constant dense<true> : tensor<i1>
+    %cst_2 = stablehlo.constant dense<1.500000e+00> : tensor<bf16>
+    return %c, %c_0, %cst, %c_1, %cst_2 : tensor<i64>, tensor<i32>, tensor<f32>, tensor<i1>, tensor<bf16>
+  }
+})mlir";
+
+  StablehloModuleBuilder mb;
+  {
+    func::FunctionBuilder fb(mb.get(), "main");
+    auto cI64 = Constant(fb, 1);
+    auto cI32 = Constant(fb, 7, ElementType::I32);
+    auto cF32 = Constant(fb, 0.5f, ElementType::F32);
+    auto cPred = Constant(fb, true, ElementType::PRED);
+    auto cBf16 = Constant(fb, 1.5, fb.getOpBuilder().getBF16Type());
+    func::Return(fb, {cI64, cI32, cF32, cPred, cBf16});
+  }
+
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_TRUE(succeeded(mlir::verify(*module)));
+  EXPECT_EQ(expected, debugString(*module));
+}
+
+TEST(MlirBuilderTest, BroadcastInDimTargetShape) {
+  std::string expected = R"mlir(module {
+  func.func @main(%arg0: tensor<3xf32>) -> (tensor<2x3xf32>, tensor<2x3xf32>) {
+    %cst = stablehlo.constant dense<0.000000e+00> : tensor<f32>
+    %0 = stablehlo.broadcast_in_dim %cst, dims = [] : (tensor<f32>) -> tensor<2x3xf32>
+    %1 = stablehlo.broadcast_in_dim %arg0, dims = [1] : (tensor<3xf32>) -> tensor<2x3xf32>
+    return %0, %1 : tensor<2x3xf32>, tensor<2x3xf32>
+  }
+})mlir";
+
+  StablehloModuleBuilder mb;
+  {
+    func::FunctionBuilder fb(mb.get(), "main");
+    auto arg0 = func::Argument(
+        fb, makeTensorType(fb.getContext(), {3}, ElementType::F32));
+    auto zero = Constant(fb, 0.0f, ElementType::F32);
+    auto splat = BroadcastInDim(zero, {2, 3});
+    auto bcast = BroadcastInDim(arg0, {2, 3}, {1});
+    func::Return(fb, {splat, bcast});
+  }
+
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_TRUE(succeeded(mlir::verify(*module)));
+  EXPECT_EQ(expected, debugString(*module));
+}
+
+TEST(MlirBuilderTest, SliceUnitStride) {
+  std::string expected = R"mlir(module {
+  func.func @main(%arg0: tensor<4x6xf32>) -> tensor<2x3xf32> {
+    %0 = stablehlo.slice %arg0 [1:3, 2:5] : (tensor<4x6xf32>) -> tensor<2x3xf32>
+    return %0 : tensor<2x3xf32>
+  }
+})mlir";
+
+  StablehloModuleBuilder mb;
+  {
+    func::FunctionBuilder fb(mb.get(), "main");
+    auto arg0 = func::Argument(
+        fb, makeTensorType(fb.getContext(), {4, 6}, ElementType::F32));
+    auto sliced = Slice(arg0, {1, 2}, {3, 5});
+    func::Return(fb, sliced);
+  }
+
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_TRUE(succeeded(mlir::verify(*module)));
+  EXPECT_EQ(expected, debugString(*module));
+}
+
+TEST(MlirBuilderTest, DotAndDotGeneralPreferredMlirType) {
+  std::string expected = R"mlir(module {
+  func.func @main(%arg0: tensor<2x3xbf16>, %arg1: tensor<3x4xbf16>) -> (tensor<2x4xf32>, tensor<2x4xbf16>, tensor<2x4xf32>, tensor<2x4xbf16>, tensor<2x4xbf16>, tensor<2x4xf32>, tensor<2x4xbf16>) {
+    %0 = stablehlo.dot %arg0, %arg1, precision = [DEFAULT, DEFAULT] : (tensor<2x3xbf16>, tensor<3x4xbf16>) -> tensor<2x4xf32>
+    %1 = stablehlo.dot %arg0, %arg1, precision = [DEFAULT, DEFAULT] : (tensor<2x3xbf16>, tensor<3x4xbf16>) -> tensor<2x4xbf16>
+    %2 = stablehlo.dot_general %arg0, %arg1, contracting_dims = [1] x [0], precision = [HIGHEST, HIGHEST] : (tensor<2x3xbf16>, tensor<3x4xbf16>) -> tensor<2x4xf32>
+    %3 = stablehlo.dot_general %arg0, %arg1, contracting_dims = [1] x [0] : (tensor<2x3xbf16>, tensor<3x4xbf16>) -> tensor<2x4xbf16>
+    %4 = stablehlo.dot_general %arg0, %arg1, contracting_dims = [1] x [0], precision = [DEFAULT, DEFAULT] : (tensor<2x3xbf16>, tensor<3x4xbf16>) -> tensor<2x4xbf16>
+    %5 = stablehlo.dot_general %arg0, %arg1, contracting_dims = [1] x [0], precision = [DEFAULT, DEFAULT], algorithm = <lhs_precision_type = bf16, rhs_precision_type = bf16, accumulation_type = f32, lhs_component_count = 1, rhs_component_count = 1, num_primitive_operations = 1, allow_imprecise_accumulation = false> : (tensor<2x3xbf16>, tensor<3x4xbf16>) -> tensor<2x4xf32>
+    %6 = stablehlo.dot_general %arg0, %arg1, contracting_dims = [1] x [0], precision = [DEFAULT, DEFAULT], algorithm = <lhs_precision_type = bf16, rhs_precision_type = bf16, accumulation_type = f32, lhs_component_count = 1, rhs_component_count = 1, num_primitive_operations = 1, allow_imprecise_accumulation = false> : (tensor<2x3xbf16>, tensor<3x4xbf16>) -> tensor<2x4xbf16>
+    return %0, %1, %2, %3, %4, %5, %6 : tensor<2x4xf32>, tensor<2x4xbf16>, tensor<2x4xf32>, tensor<2x4xbf16>, tensor<2x4xbf16>, tensor<2x4xf32>, tensor<2x4xbf16>
+  }
+})mlir";
+
+  StablehloModuleBuilder mb;
+  {
+    func::FunctionBuilder fb(mb.get(), "main");
+    auto& ctx = fb.getContext();
+    auto bf16 = fb.getOpBuilder().getBF16Type();
+    auto f32 = fb.getOpBuilder().getF32Type();
+    auto arg0 = func::Argument(fb, makeTensorType(ctx, {2, 3}, bf16));
+    auto arg1 = func::Argument(fb, makeTensorType(ctx, {3, 4}, bf16));
+    auto defaultPrec = PrecisionConfigAttr::get(
+        &ctx, {Precision::DEFAULT, Precision::DEFAULT});
+    auto highestPrec = PrecisionConfigAttr::get(
+        &ctx, {Precision::HIGHEST, Precision::HIGHEST});
+    auto dotDimsAttr = DotDimensionNumbersAttr::get(
+        &ctx, /*lhsBatchingDimensions=*/{}, /*rhsBatchingDimensions=*/{},
+        /*lhsContractingDimensions=*/{1}, /*rhsContractingDimensions=*/{0});
+    auto algo = DotAlgorithmAttr::get(&ctx, bf16, bf16, f32, 1, 1, 1, false);
+
+    auto dotF32 = Dot(arg0, arg1, defaultPrec, f32);
+    auto dotDefaultElem = Dot(arg0, arg1, defaultPrec, {});
+    auto dotGenF32 = DotGeneral(arg0, arg1, dotDimsAttr, highestPrec, f32);
+    auto dotGenNullType =
+        DotGeneral(arg0, arg1, dotDimsAttr, ArrayAttr(), Type());
+    auto dotGenDefaultElem =
+        DotGeneral(arg0, arg1, dotDimsAttr, defaultPrec, {});
+    auto dotGenAlgo =
+        DotGeneral(arg0, arg1, dotDimsAttr, defaultPrec, f32, algo);
+    auto dotGenAlgoDefaultElem =
+        DotGeneral(arg0, arg1, dotDimsAttr, defaultPrec, {}, algo);
+    func::Return(fb, {dotF32, dotDefaultElem, dotGenF32, dotGenNullType,
+                      dotGenDefaultElem, dotGenAlgo, dotGenAlgoDefaultElem});
+  }
+
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_TRUE(succeeded(mlir::verify(*module)));
   EXPECT_EQ(expected, debugString(*module));
 }
 
