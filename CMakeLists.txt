@@ -229,3 +229,17 @@ add_dependencies(check-stablehlo-ci check-stablehlo-quick)
 
 add_subdirectory(stablehlo)
 add_subdirectory(examples)
+
+# Keep the include paths used by downstream builds without adding install
+# rules to projects that include StableHLO as a subdirectory.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  include(GNUInstallDirs)
+  install(DIRECTORY "${STABLEHLO_SOURCE_DIR}/stablehlo"
+          DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+          COMPONENT StablehloHeaders
+          FILES_MATCHING PATTERN "*.h" PATTERN "*.td")
+  install(DIRECTORY "${STABLEHLO_BINARY_DIR}/stablehlo"
+          DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+          COMPONENT StablehloHeaders
+          FILES_MATCHING PATTERN "*.h.inc" PATTERN "CMakeFiles" EXCLUDE)
+endif()
