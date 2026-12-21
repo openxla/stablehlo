@@ -21,12 +21,16 @@ limitations under the License.
 #include <string>
 #include <utility>
 
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
+#include "mlir/IR/Block.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/Location.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/IR/OwningOpRef.h"
+#include "mlir/IR/Region.h"
+#include "mlir/IR/TypeRange.h"
 #include "mlir/IR/Value.h"
 #include "mlir/IR/ValueRange.h"
 #include "mlir/Support/LLVM.h"
@@ -265,6 +269,81 @@ class ScopedBuilderLocation {
   MlirBuilder& builder_;
   const Location prev_;
 };
+
+// RAII guard that temporarily redirects an MlirBuilder's insertion point into
+// a Region or Block and restores the previous insertion point on scope exit.
+// Unlike RegionBuilder, this mutates the existing builder in place so MlirOp
+// handles created in outer scopes bound to the same MlirBuilder emit inside the
+// active region without swap(). Handles bound to a distinct outer builder
+// continue to emit into their own builder. Terminators can be emitted via
+// `builder.create0<...>()`.
+class [[nodiscard]] ScopedRegion {
+ public:
+  // Targets `region`'s entry block (`region.front()`, creating an entry block
+  // if `region` is empty) and sets the insertion point to the end of that
+  // block (unlike `RegionBuilder`, which uses `setInsertionPointToStart`), so
+  // re-entering an existing region appends in order. Callers re-entering a
+  // terminated block should reposition before its terminator if needed.
+  ScopedRegion(MlirBuilder& builder, Region& region)
+      : builder_(builder),
+        guard_(builder.getOpBuilder()),
+        block_(region.getBlocks().empty()
+                   ? builder_.getOpBuilder().createBlock(&region)
+                   : &region.getBlocks().front()) {
+    builder_.getOpBuilder().setInsertionPointToEnd(block_);
+  }
+
+  // Redirects `builder` to the end of `block`, which must already be attached
+  // to a region. Callers re-entering a terminated block should reposition
+  // before its terminator if needed.
+  ScopedRegion(MlirBuilder& builder, Block& block)
+      : builder_(builder), guard_(builder.getOpBuilder()), block_(&block) {
+    if (!block.getParent())
+      llvm::report_fatal_error(
+          "ScopedRegion requires block to be attached to a region");
+    builder_.getOpBuilder().setInsertionPointToEnd(block_);
+  }
+
+  ScopedRegion(const ScopedRegion&) = delete;
+  ScopedRegion& operator=(const ScopedRegion&) = delete;
+
+  MlirBuilder& getBuilder() const { return builder_; }
+  Region& getRegion() const { return *block_->getParent(); }
+  Block& getBlock() const { return *block_; }
+
+  template <typename OpTy>
+  OpTy getOp() const {
+    Region* region = block_->getParent();
+    return region->isAttached() ? region->getParentOfType<OpTy>() : OpTy();
+  }
+
+  MlirOp addArgument(Type type) {
+    return MlirOp(builder_, block_->addArgument(type, builder_.getLoc()));
+  }
+
+  // Appends arguments to the active block and returns only the newly added
+  // arguments (unlike getArguments(), which returns all block arguments).
+  SmallVector<MlirOp> addArguments(TypeRange types) {
+    SmallVector<MlirOp> args;
+    args.reserve(types.size());
+    for (Type type : types) {
+      args.push_back(addArgument(type));
+    }
+    return args;
+  }
+
+  SmallVector<MlirOp> getArguments() const {
+    return wrap(builder_, block_->getArguments());
+  }
+
+ private:
+  MlirBuilder& builder_;
+  OpBuilder::InsertionGuard guard_;
+  Block* block_;
+};
+
+// Add an argument to the scoped region's active block.
+MlirOp Argument(ScopedRegion& sr, Type type);
 
 }  // namespace mlir
 

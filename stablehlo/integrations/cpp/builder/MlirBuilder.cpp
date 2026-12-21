@@ -16,6 +16,7 @@ limitations under the License.
 #include "stablehlo/integrations/cpp/builder/MlirBuilder.h"
 
 #include "mlir/IR/Location.h"
+#include "mlir/IR/Types.h"
 #include "mlir/IR/Value.h"
 #include "mlir/IR/ValueRange.h"
 #include "mlir/Support/LLVM.h"
@@ -27,6 +28,8 @@ namespace mlir {
 MlirOp Argument(RegionBuilder& rb, Type type) {
   return MlirOp(rb, rb.getRegion().addArgument(type, rb.getLoc()));
 }
+
+MlirOp Argument(ScopedRegion& sr, Type type) { return sr.addArgument(type); }
 
 Value unwrap(MlirOp const& value) { return value.getValue(); }
 

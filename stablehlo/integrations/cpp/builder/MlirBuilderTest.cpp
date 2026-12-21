@@ -18,13 +18,16 @@ limitations under the License.
 #include "gtest/gtest.h"
 #include "llvm/Support/raw_ostream.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/IR/Block.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/Location.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/IR/OperationSupport.h"
 #include "mlir/IR/OwningOpRef.h"
+#include "mlir/IR/TypeRange.h"
 #include "mlir/IR/Types.h"
+#include "mlir/IR/ValueRange.h"
 #include "mlir/IR/Verifier.h"
 #include "mlir/Support/DebugStringHelper.h"
 #include "mlir/Support/LLVM.h"
@@ -348,6 +351,225 @@ TEST(MlirBuilderTest, ConstOperandsAndExpressionChaining) {
   OwningOpRef<ModuleOp> module = mb->build();
   EXPECT_TRUE(succeeded(mlir::verify(*module)));
   EXPECT_EQ(expected, debugString(*module));
+}
+
+TEST(MlirBuilderTest, ScopedRegionOuterCaptureAndNesting) {
+  std::string expected = R"(module {
+  func.func @main(%arg0: tensor<i64>) -> tensor<i64> {
+    %c = stablehlo.constant dense<1> : tensor<i64>
+    %0 = stablehlo.while(%iterArg = %arg0) : tensor<i64>
+    cond {
+      %2 = stablehlo.compare LT, %c, %iterArg : (tensor<i64>, tensor<i64>) -> tensor<i1>
+      stablehlo.return %2 : tensor<i1>
+    } do {
+      %2 = stablehlo.compare EQ, %c, %iterArg : (tensor<i64>, tensor<i64>) -> tensor<i1>
+      %3 = "stablehlo.if"(%2) ({
+        %5 = stablehlo.add %c, %iterArg : tensor<i64>
+        stablehlo.return %5 : tensor<i64>
+      }, {
+        %5 = stablehlo.subtract %iterArg, %c : tensor<i64>
+        stablehlo.return %5 : tensor<i64>
+      }) : (tensor<i1>) -> tensor<i64>
+      %4 = stablehlo.add %3, %c : tensor<i64>
+      stablehlo.return %4 : tensor<i64>
+    }
+    %1 = stablehlo.add %0, %c : tensor<i64>
+    return %1 : tensor<i64>
+  }
+})";
+
+  StablehloModuleBuilder mb;
+  func::FunctionBuilder fb(mb.get(), "main");
+  auto arg0Type = makeTensorType(fb.getContext(), {}, ElementType::I64);
+  MlirOp arg0 = func::Argument(fb, arg0Type);
+  MlirOp cst = stablehlo::Constant(fb, 1);
+
+  auto whileOp = fb.createUnwrapped<stablehlo::WhileOp>(
+      TypeRange{arg0Type}, ValueRange{unwrap(arg0)});
+  {
+    ScopedRegion cond(fb, whileOp.getCond());
+    MlirOp iterArg = cond.addArgument(arg0Type);
+    MlirOp cmp =
+        stablehlo::Compare(cst, iterArg, stablehlo::ComparisonDirection::LT);
+    fb.create0<stablehlo::ReturnOp>(unwrap(cmp));
+  }
+  {
+    ScopedRegion body(fb, whileOp.getBody());
+    MlirOp iterArg = body.addArgument(arg0Type);
+    MlirOp eq =
+        stablehlo::Compare(cst, iterArg, stablehlo::ComparisonDirection::EQ);
+    auto ifOp =
+        fb.createUnwrapped<stablehlo::IfOp>(TypeRange{arg0Type}, unwrap(eq));
+    {
+      ScopedRegion trueRegion(fb, ifOp.getTrueBranch());
+      MlirOp add = stablehlo::Add(cst, iterArg);
+      fb.create0<stablehlo::ReturnOp>(unwrap(add));
+    }
+    {
+      ScopedRegion falseRegion(fb, ifOp.getFalseBranch());
+      MlirOp sub = stablehlo::Subtract(iterArg, cst);
+      fb.create0<stablehlo::ReturnOp>(unwrap(sub));
+    }
+    MlirOp res = stablehlo::Add(MlirOp(fb, ifOp.getResult(0)), cst);
+    fb.create0<stablehlo::ReturnOp>(unwrap(res));
+  }
+
+  MlirOp finalVal = stablehlo::Add(MlirOp(fb, whileOp.getResult(0)), cst);
+  func::Return(fb, finalVal);
+
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_TRUE(succeeded(mlir::verify(*module)));
+  EXPECT_EQ(expected, debugString(*module));
+}
+
+TEST(MlirBuilderTest, ScopedRegionExistingBlockAndArguments) {
+  std::string expected = R"(module {
+  func.func @main(%arg0: tensor<i64>) -> tensor<i64> {
+    %c = stablehlo.constant dense<1> : tensor<i64>
+    %0 = stablehlo.while(%iterArg = %arg0) : tensor<i64>
+    cond {
+      %1 = stablehlo.negate %iterArg : tensor<i64>
+      %2 = stablehlo.compare LT, %1, %c : (tensor<i64>, tensor<i64>) -> tensor<i1>
+      stablehlo.return %2 : tensor<i1>
+    } do {
+      %1 = stablehlo.add %iterArg, %c : tensor<i64>
+      stablehlo.return %1 : tensor<i64>
+    }
+    return %0 : tensor<i64>
+  }
+})";
+
+  StablehloModuleBuilder mb;
+  func::FunctionBuilder fb(mb.get(), "main");
+  auto arg0Type = makeTensorType(fb.getContext(), {}, ElementType::I64);
+  MlirOp arg0 = func::Argument(fb, arg0Type);
+  MlirOp cst = stablehlo::Constant(fb, 1);
+
+  auto whileOp = fb.createUnwrapped<stablehlo::WhileOp>(
+      TypeRange{arg0Type}, ValueRange{unwrap(arg0)});
+  MlirOp negIterArg;
+  {
+    ScopedRegion cond(fb, whileOp.getCond());
+    SmallVector<MlirOp> args = cond.addArguments({arg0Type});
+    EXPECT_EQ(args.size(), 1u);
+    negIterArg = stablehlo::Neg(args[0]);
+  }
+  {
+    ScopedRegion cond(fb, whileOp.getCond());
+    const ScopedRegion& constCond = cond;
+    EXPECT_EQ(constCond.getRegion().getBlocks().size(), 1u);
+    EXPECT_EQ(constCond.getArguments().size(), 1u);
+    EXPECT_EQ(constCond.getOp<stablehlo::WhileOp>(), whileOp);
+    MlirOp cmp =
+        stablehlo::Compare(negIterArg, cst, stablehlo::ComparisonDirection::LT);
+    fb.create0<stablehlo::ReturnOp>(unwrap(cmp));
+  }
+  {
+    Block& bodyBlock = whileOp.getBody().emplaceBlock();
+    ScopedRegion body(fb, bodyBlock);
+    const ScopedRegion& constBody = body;
+    EXPECT_EQ(&constBody.getBlock(), &bodyBlock);
+    EXPECT_EQ(&constBody.getRegion(), &whileOp.getBody());
+    EXPECT_EQ(&constBody.getBuilder(), &fb);
+    MlirOp iterArg = mlir::Argument(body, arg0Type);
+    MlirOp next = stablehlo::Add(iterArg, cst);
+    fb.create0<stablehlo::ReturnOp>(unwrap(next));
+  }
+
+  func::Return(fb, MlirOp(fb, whileOp.getResult(0)));
+
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_TRUE(succeeded(mlir::verify(*module)));
+  EXPECT_EQ(expected, debugString(*module));
+}
+
+TEST(MlirBuilderTest, ScopedRegionBlockAndInsertionRestorationEdgeCases) {
+  StablehloModuleBuilder mb;
+  MLIRContext& ctx = mb->getContext();
+
+  // Detached region: getOp<OpTy>() returns null rather than asserting.
+  Region detachedRegion;
+  {
+    MlirBuilder bareBuilder(ctx, UnknownLoc::get(&ctx));
+    EXPECT_EQ(bareBuilder.getOpBuilder().getInsertionBlock(), nullptr);
+    {
+      ScopedRegion sr(bareBuilder, detachedRegion);
+      EXPECT_FALSE(sr.getOp<func::FuncOp>());
+      EXPECT_TRUE(sr.addArguments({}).empty());
+    }
+    // Unset insertion point is restored on scope exit.
+    EXPECT_EQ(bareBuilder.getOpBuilder().getInsertionBlock(), nullptr);
+  }
+
+  // Non-entry block, populated block re-entry, addArguments/getArguments,
+  // ancestor vs missing getOp<OpTy>(), and mid-block restoration.
+  func::FunctionBuilder fb(mb.get(), "main");
+  Operation* expectedFuncOp =
+      fb.getOpBuilder().getInsertionBlock()->getParentOp();
+  Type i64Type = makeTensorType(ctx, {}, ElementType::I64);
+  Type i1Type = makeTensorType(ctx, {}, ElementType::PRED);
+  MlirOp arg0 = func::Argument(fb, i64Type);
+  MlirOp cst1 = stablehlo::Constant(fb, 1);
+  MlirOp sumAtEnd = stablehlo::Add(arg0, cst1);
+
+  auto whileOp = fb.createUnwrapped<stablehlo::WhileOp>(
+      TypeRange{i64Type}, ValueRange{unwrap(arg0)});
+  // Pre-populate an entry block and target a distinct second block.
+  whileOp.getBody().emplaceBlock();
+  Block& targetBlock = whileOp.getBody().emplaceBlock();
+  {
+    ScopedRegion body(fb, targetBlock);
+    SmallVector<MlirOp> firstArgs = body.addArguments({i64Type});
+    EXPECT_EQ(firstArgs.size(), 1u);
+    EXPECT_EQ(firstArgs[0].getType(), i64Type);
+    EXPECT_EQ(&firstArgs[0].getBuilder(), &fb);
+
+    SmallVector<MlirOp> appendedArgs = body.addArguments({i64Type, i1Type});
+    EXPECT_EQ(appendedArgs.size(), 2u);
+    EXPECT_EQ(appendedArgs[0].getType(), i64Type);
+    EXPECT_EQ(appendedArgs[1].getType(), i1Type);
+
+    SmallVector<MlirOp> allArgs = body.getArguments();
+    ASSERT_EQ(allArgs.size(), 3u);
+    EXPECT_EQ(unwrap(allArgs[0]), unwrap(firstArgs[0]));
+    EXPECT_EQ(unwrap(allArgs[1]), unwrap(appendedArgs[0]));
+    EXPECT_EQ(unwrap(allArgs[2]), unwrap(appendedArgs[1]));
+    for (const MlirOp& arg : allArgs) {
+      EXPECT_EQ(&arg.getBuilder(), &fb);
+    }
+
+    EXPECT_EQ(body.getOp<func::FuncOp>().getOperation(), expectedFuncOp);
+    EXPECT_FALSE(body.getOp<stablehlo::IfOp>());
+
+    (void)stablehlo::Add(allArgs[0], cst1);
+  }
+  // Re-enter populated non-entry block and confirm append ordering.
+  {
+    ScopedRegion body(fb, targetBlock);
+    MlirOp prod = stablehlo::Mul(body.getArguments()[1], cst1);
+    fb.create0<stablehlo::ReturnOp>(unwrap(prod));
+    EXPECT_EQ(targetBlock.getOperations().size(), 3u);
+  }
+
+  // Restore mid-block insertion point placed before `sumAtEnd`.
+  Operation* sumOp = unwrap(sumAtEnd).getDefiningOp();
+  fb.getOpBuilder().setInsertionPoint(sumOp);
+  {
+    ScopedRegion cond(fb, whileOp.getCond());
+    MlirOp iterArg = cond.addArgument(i64Type);
+    MlirOp cmp =
+        stablehlo::Compare(iterArg, cst1, stablehlo::ComparisonDirection::LT);
+    fb.create0<stablehlo::ReturnOp>(unwrap(cmp));
+  }
+  EXPECT_EQ(&*fb.getOpBuilder().getInsertionPoint(), sumOp);
+}
+
+TEST(MlirBuilderTest, ScopedRegionDetachedBlockDies) {
+  StablehloModuleBuilder mb;
+  func::FunctionBuilder fb(mb.get(), "main");
+  Block detachedBlock;
+  EXPECT_DEATH_IF_SUPPORTED((void)ScopedRegion(fb, detachedBlock),
+                            "ScopedRegion requires block to be attached");
 }
 
 }  // namespace stablehlo
