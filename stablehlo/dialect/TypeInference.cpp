@@ -5558,8 +5558,9 @@ LogicalResult verifyWhileOp(std::optional<Location> location,
         location, "expect condition body returns a single value but got ",
         condReturnTypes.size());
   // while_c1
-  auto operandType = cast<ShapedType>(condReturnTypes[0]);
-  if (operandType.getRank() != 0 || !operandType.getElementType().isInteger(1))
+  auto operandType = dyn_cast<ShapedType>(condReturnTypes[0]);
+  if (!operandType || operandType.getRank() != 0 ||
+      !operandType.getElementType().isInteger(1))
     return emitOptionalError(
         location,
         "expect condition block return a zero-ranked tensor of i1 but got ",
