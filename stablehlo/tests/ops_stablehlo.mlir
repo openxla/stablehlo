@@ -5544,7 +5544,7 @@ func.func @custom_call_future(%arg0: !stablehlo.future<tensor<2xf32>>) -> !stabl
 
 // -----
 
-// CHECK: func @while_future
+// CHECK: func @while_op_with_future_type
 func.func @while_op_with_future_type(%arg0: tensor<i1>, %arg1: !stablehlo.future<tensor<2xf32>>) -> !stablehlo.future<tensor<2xf32>> {
   %0:2 = stablehlo.while(%iterArg0 = %arg0, %iterArg1 = %arg1) : tensor<i1>, !stablehlo.future<tensor<2xf32>>
     cond {
@@ -5557,7 +5557,7 @@ func.func @while_op_with_future_type(%arg0: tensor<i1>, %arg1: !stablehlo.future
 
 // -----
 
-// CHECK: func @tuple_future
+// CHECK: func @tuple_op_with_future_type
 func.func @tuple_op_with_future_type(%arg0: tensor<2xf32>, %arg1: !stablehlo.future<tensor<2xf32>>) -> tuple<tensor<2xf32>, tuple<!stablehlo.future<tensor<2xf32>>>> {
   %0 = "stablehlo.tuple"(%arg1) : (!stablehlo.future<tensor<2xf32>>) -> tuple<!stablehlo.future<tensor<2xf32>>>
   %1 = "stablehlo.tuple"(%arg0, %0) : (tensor<2xf32>, tuple<!stablehlo.future<tensor<2xf32>>>) -> tuple<tensor<2xf32>, tuple<!stablehlo.future<tensor<2xf32>>>>
@@ -5566,7 +5566,7 @@ func.func @tuple_op_with_future_type(%arg0: tensor<2xf32>, %arg1: !stablehlo.fut
 
 // -----
 
-// CHECK: func @get_tuple_element_future
+// CHECK: func @get_tuple_element_op_with_future_type
 func.func @get_tuple_element_op_with_future_type(%arg0: tuple<tensor<2xf32>, !stablehlo.future<tensor<2xf32>>>) -> !stablehlo.future<tensor<2xf32>> {
   %0 = "stablehlo.get_tuple_element"(%arg0) {index = 1 : i32} : (tuple<tensor<2xf32>, !stablehlo.future<tensor<2xf32>>>) -> !stablehlo.future<tensor<2xf32>>
   func.return %0 : !stablehlo.future<tensor<2xf32>>
