@@ -3503,6 +3503,48 @@ func.func @op_async_done(%arg0: tensor<4x4xf32>) -> tensor<4x4xf32> {
   func.return %1: tensor<4x4xf32>
 }
 
+// CHECK-LABEL: "op_while_future"
+// CHECK-NEXT: (%[[ARG0:.*]]: {{.*}}, %[[ARG1:.*]]: {{.*}})
+func.func @op_while_future(%arg0: tensor<i1>, %arg1: tensor<4x4xf32>) -> tensor<4x4xf32> {
+  //      CHECK: %[[START:.*]] = "vhlo.async_start_v1"(%[[ARG1]])
+  //      CHECK: %[[WHILE:.*]]:2 = "vhlo.while_v1"(%[[ARG0]], %[[START]]) ({
+  // CHECK-NEXT:   ^[[BB:bb.*]](%[[ARG2:arg.*]]: !vhlo.tensor_v1<!vhlo.bool_v1>, %[[ARG3:arg.*]]: !vhlo.future_v1<!vhlo.tensor_v1<4x4x!vhlo.f32_v1>>):
+  // CHECK-NEXT:     "vhlo.return_v1"(%[[ARG2]]) : (!vhlo.tensor_v1<!vhlo.bool_v1>) -> ()
+  // CHECK-NEXT:   }, {
+  // CHECK-NEXT:   ^[[BB:bb.*]](%[[ARG2:arg.*]]: !vhlo.tensor_v1<!vhlo.bool_v1>, %[[ARG3:arg.*]]: !vhlo.future_v1<!vhlo.tensor_v1<4x4x!vhlo.f32_v1>>):
+  // CHECK-NEXT:     "vhlo.return_v1"(%[[ARG2]], %[[ARG3]]) : (!vhlo.tensor_v1<!vhlo.bool_v1>, !vhlo.future_v1<!vhlo.tensor_v1<4x4x!vhlo.f32_v1>>) -> ()
+  // CHECK-NEXT: }) : (!vhlo.tensor_v1<!vhlo.bool_v1>, !vhlo.future_v1<!vhlo.tensor_v1<4x4x!vhlo.f32_v1>>) -> (!vhlo.tensor_v1<!vhlo.bool_v1>, !vhlo.future_v1<!vhlo.tensor_v1<4x4x!vhlo.f32_v1>>)
+  //      CHECK: "vhlo.async_done_v1"(%[[WHILE]]#1) : (!vhlo.future_v1<!vhlo.tensor_v1<4x4x!vhlo.f32_v1>>) -> !vhlo.tensor_v1<4x4x!vhlo.f32_v1>
+  %0 = "stablehlo.async_start"(%arg1) ({
+    ^bb0(%barg0: tensor<4x4xf32>):
+    %1 = "stablehlo.all_reduce"(%barg0) ({
+    ^bb0(%arg2: tensor<f32>, %arg3: tensor<f32>):
+      %2 = "stablehlo.add"(%arg2, %arg3) : (tensor<f32>, tensor<f32>) -> tensor<f32>
+      "stablehlo.return"(%2) : (tensor<f32>) -> ()
+    }) {replica_groups = dense<[[0, 1]]> : tensor<1x2xi64>} : (tensor<4x4xf32>) -> tensor<4x4xf32>
+    "stablehlo.return"(%1) : (tensor<4x4xf32>) -> ()
+  }) : (tensor<4x4xf32>) -> !stablehlo.future<tensor<4x4xf32>>
+  %1:2 = "stablehlo.while"(%arg0, %0) ({
+    ^bb0(%arg2: tensor<i1>, %arg3: !stablehlo.future<tensor<4x4xf32>>):
+      "stablehlo.return"(%arg2) : (tensor<i1>) -> ()
+    }, {
+    ^bb0(%arg2: tensor<i1>, %arg3: !stablehlo.future<tensor<4x4xf32>>):
+      "stablehlo.return"(%arg2, %arg3) : (tensor<i1>, !stablehlo.future<tensor<4x4xf32>>) -> ()
+  }) : (tensor<i1>, !stablehlo.future<tensor<4x4xf32>>) -> (tensor<i1>, !stablehlo.future<tensor<4x4xf32>>)
+  %2 = "stablehlo.async_done"(%1#1) : (!stablehlo.future<tensor<4x4xf32>>) -> tensor<4x4xf32>
+  func.return %2 : tensor<4x4xf32>
+}
+
+// CHECK-LABEL: "op_tuple_future"
+// CHECK-NEXT: (%[[ARG0:.*]]: {{.*}})
+func.func @op_tuple_future(%arg0: !stablehlo.future<tensor<f32>>) -> !stablehlo.future<tensor<f32>> {
+  // CHECK: %[[TUPLE:.*]] = "vhlo.tuple_v1"(%[[ARG0]]) : (!vhlo.future_v1<!vhlo.tensor_v1<!vhlo.f32_v1>>) -> !vhlo.tuple_v1<!vhlo.future_v1<!vhlo.tensor_v1<!vhlo.f32_v1>>>
+  // CHECK: "vhlo.get_tuple_element_v1"(%[[TUPLE]]) <{index = #vhlo.integer_v1<0 : i32>}> : (!vhlo.tuple_v1<!vhlo.future_v1<!vhlo.tensor_v1<!vhlo.f32_v1>>>) -> !vhlo.future_v1<!vhlo.tensor_v1<!vhlo.f32_v1>>
+  %0 = "stablehlo.tuple"(%arg0) : (!stablehlo.future<tensor<f32>>) -> tuple<!stablehlo.future<tensor<f32>>>
+  %1 = "stablehlo.get_tuple_element"(%0) {index = 0 : i32} : (tuple<!stablehlo.future<tensor<f32>>>) -> !stablehlo.future<tensor<f32>>
+  func.return %1 : !stablehlo.future<tensor<f32>>
+}
+
 // CHECK-LABEL: "complex_roundtrip_operand_result_f16"
 // CHECK: "vhlo.convert_v1"(%[[ARG0:.*]]) : (!vhlo.tensor_v1<4x!vhlo.f16_v1>) -> !vhlo.tensor_v1<4x!vhlo.complex_v1<!vhlo.f16_v1>>
 func.func @complex_roundtrip_operand_result_f16(%arg0: tensor<4xf16>) -> tensor<4xcomplex<f16>> {
