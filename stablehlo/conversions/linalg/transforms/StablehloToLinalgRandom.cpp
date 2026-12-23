@@ -20,10 +20,12 @@ limitations under the License.
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Casting.h"
+#include "llvm/Support/MathExtras.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Linalg/IR/Linalg.h"
 #include "mlir/Dialect/Linalg/Utils/Utils.h"
@@ -194,122 +196,63 @@ std::pair<ArithOpBuilder, ArithOpBuilder> runThreeFry2xi32(
   return std::pair<ArithOpBuilder, ArithOpBuilder>(x[0], x[1]);
 }
 
-// Extract and potentially reconstruct the i32 key-pair as necessary.
-std::pair<Value, Value> extractKey32(OpBuilder& builder, Location loc,
-                                     Value store) {
-  auto storeTy = cast<ShapedType>(store.getType());
-  if (storeTy.getRank() != 1) return {nullptr, nullptr};
-
-  Type storeETy = storeTy.getElementType();
-  IntegerType i32Ty = builder.getIntegerType(32);
-  IntegerType i64Ty = builder.getIntegerType(64);
-
-  if (storeTy.getDimSize(0) == 4 && storeETy.isInteger(32)) {
-    Value idx0 = arith::ConstantIndexOp::create(builder, loc, 0);
-    Value idx1 = arith::ConstantIndexOp::create(builder, loc, 1);
-    Value key0 = tensor::ExtractOp::create(builder, loc, store, idx0);
-    Value key1 = tensor::ExtractOp::create(builder, loc, store, idx1);
-    key0 = arith::BitcastOp::create(builder, loc, i32Ty, key0);
-    key1 = arith::BitcastOp::create(builder, loc, i32Ty, key1);
-    return {key0, key1};
-  }
-
-  if (storeTy.getDimSize(0) == 2 && storeETy.isInteger(64)) {
-    Value idx1 = arith::ConstantIndexOp::create(builder, loc, 0);
-    Value state = tensor::ExtractOp::create(builder, loc, store, idx1);
-    Value cast = arith::BitcastOp::create(builder, loc, i64Ty, state);
-    auto pair = splitI64(ArithOpBuilder(builder, loc, cast));
-    return std::pair<Value, Value>(pair.first, pair.second);
-  }
-
-  // TODO(#14859): Properly handle 128-bit storage keys.
-  if (storeTy.getDimSize(0) == 3 && storeETy.isInteger(64)) {
-    Value idx1 = arith::ConstantIndexOp::create(builder, loc, 0);
-    Value state = tensor::ExtractOp::create(builder, loc, store, idx1);
-    Value cast = arith::BitcastOp::create(builder, loc, i64Ty, state);
-    auto pair = splitI64(ArithOpBuilder(builder, loc, cast));
-    return std::pair<Value, Value>(pair.first, pair.second);
-  }
-
-  return {nullptr, nullptr};
+std::optional<int64_t> checkedNumElements(ShapedType ty) {
+  auto rTy = dyn_cast_or_null<RankedTensorType>(ty);
+  if (!rTy || !rTy.hasStaticShape()) return std::nullopt;
+  int64_t p = 1;
+  for (int64_t d : rTy.getShape())
+    if (d < 0 || llvm::MulOverflow(p, d, p)) return std::nullopt;
+  return p;
 }
-
-// Extract and potentially reconstruct the i64 state as necessary.
-Value extractState64(OpBuilder& builder, Location loc, Value store) {
-  auto storeTy = cast<ShapedType>(store.getType());
-  if (storeTy.getRank() != 1) return nullptr;
-
-  Type storeETy = storeTy.getElementType();
-  IntegerType i64Ty = builder.getIntegerType(64);
-
-  if (storeTy.getDimSize(0) == 2 && storeETy.isInteger(64)) {
-    Value idx1 = arith::ConstantIndexOp::create(builder, loc, 1);
-    Value state = tensor::ExtractOp::create(builder, loc, store, idx1);
-    Value cast = arith::BitcastOp::create(builder, loc, i64Ty, state);
-    return cast;
-  }
-
-  // TODO(#14859): Properly handle 128-bit storage keys.
-  if (storeTy.getDimSize(0) == 3 && storeETy.isInteger(64)) {
-    Value idx1 = arith::ConstantIndexOp::create(builder, loc, 1);
-    Value state = tensor::ExtractOp::create(builder, loc, store, idx1);
-    Value cast = arith::BitcastOp::create(builder, loc, i64Ty, state);
-    return cast;
-  }
-
-  if (storeTy.getDimSize(0) == 4 && storeETy.isInteger(32)) {
-    Value idx2 = arith::ConstantIndexOp::create(builder, loc, 2);
-    Value idx3 = arith::ConstantIndexOp::create(builder, loc, 3);
-
-    Value low = tensor::ExtractOp::create(builder, loc, store, idx2);
-    Value high = tensor::ExtractOp::create(builder, loc, store, idx3);
-
-    ArithOpBuilder i64 = fuseI32s(ArithOpBuilder(builder, loc, high),
-                                  ArithOpBuilder(builder, loc, low));
-    return arith::BitcastOp::create(builder, loc, i64Ty, i64.val());
-  }
-
-  return nullptr;
+int64_t validStateLen(Type ty, bool isPhilox) {
+  auto st = dyn_cast<RankedTensorType>(ty);
+  if (!st || !st.hasStaticShape() || st.getRank() != 1) return 0;
+  int64_t n = st.getDimSize(0), m = isPhilox ? 3 : 2;
+  Type e = st.getElementType();
+  return (e.isSignlessInteger(64) && (n == 2 || n == m)) ||
+                 (e.isSignlessInteger(32) && (n == 4 || n == 2 * m))
+             ? n
+             : 0;
 }
-
-Value setState64(OpBuilder& b, Location loc, Value store, Value state) {
-  auto storeTy = cast<ShapedType>(store.getType());
-  if (storeTy.getRank() != 1) return nullptr;
-
-  Type storeETy = storeTy.getElementType();
-
-  if (storeTy.getDimSize(0) == 2 && storeETy.isInteger(64)) {
-    state = arith::BitcastOp::create(b, loc, storeETy, state);
-    Value idx1 = arith::ConstantIndexOp::create(b, loc, 1);
-    return tensor::InsertOp::create(b, loc, storeTy, state, store,
-                                    ValueRange{idx1});
-  }
-
-  // TODO(#14859): Properly handle 128-bit storage keys.
-  if (storeTy.getDimSize(0) == 3 && storeETy.isInteger(64)) {
-    state = arith::BitcastOp::create(b, loc, storeETy, state);
-    Value idx1 = arith::ConstantIndexOp::create(b, loc, 1);
-    return tensor::InsertOp::create(b, loc, storeTy, state, store,
-                                    ValueRange{idx1});
-  }
-
-  if (storeTy.getDimSize(0) == 4 && storeETy.isInteger(32)) {
-    Value idx2 = arith::ConstantIndexOp::create(b, loc, 2);
-    Value idx3 = arith::ConstantIndexOp::create(b, loc, 3);
-    std::pair<ArithOpBuilder, ArithOpBuilder> states =
-        splitI64(ArithOpBuilder(b, loc, state));
-    Value state0 =
-        arith::BitcastOp::create(b, loc, storeETy, states.first.val());
-    Value state1 =
-        arith::BitcastOp::create(b, loc, storeETy, states.second.val());
-    Value insert0 = tensor::InsertOp::create(b, loc, storeTy, state0, store,
-                                             ValueRange{idx2});
-    Value insert1 = tensor::InsertOp::create(b, loc, storeTy, state1, insert0,
-                                             ValueRange{idx3});
-    return insert1;
-  }
-
-  return nullptr;
+Value getW(OpBuilder& b, Location l, Value s, int64_t i) {
+  return tensor::ExtractOp::create(
+      b, l, s, ValueRange{arith::ConstantIndexOp::create(b, l, i)});
+}
+Value setW(OpBuilder& b, Location l, Value s, int64_t i, Value v) {
+  return tensor::InsertOp::create(
+      b, l, v, s, ValueRange{arith::ConstantIndexOp::create(b, l, i)});
+}
+Value setW2(OpBuilder& b, Location l, Value s, int64_t i, Value v64) {
+  auto [lo, hi] = splitI64({b, l, v64});
+  return setW(b, l, setW(b, l, s, i, lo.val()), i + 1, hi.val());
+}
+Value getW2(OpBuilder& b, Location l, Value s, int64_t i) {  // low, then high
+  return fuseI32s({b, l, getW(b, l, s, i)}, {b, l, getW(b, l, s, i + 1)}).val();
+}
+Value addCarry(OpBuilder& b, Location l, Value hi, Value newLo, Value lo) {
+  Value c = arith::CmpIOp::create(b, l, arith::CmpIPredicate::ult, newLo, lo);
+  return arith::AddIOp::create(b, l, hi,
+                               arith::ExtUIOp::create(b, l, b.getI64Type(), c));
+}
+Value castOut(OpBuilder& b, Location l, Value v, Type eTy) {
+  return isa<FloatType>(eTy) ? Value(arith::BitcastOp::create(b, l, eTy, v))
+                             : v;
+}
+std::pair<Value, Value> extractKey32(OpBuilder& b, Location l, Value s) {
+  int64_t n = validStateLen(s.getType(), false);
+  if (n == 4) return {getW(b, l, s, 0), getW(b, l, s, 1)};
+  if (n != 2) return {nullptr, nullptr};
+  auto [k0, k1] = splitI64(ArithOpBuilder(b, l, getW(b, l, s, 0)));
+  return {k0.val(), k1.val()};
+}
+Value extractState64(OpBuilder& b, Location l, Value s) {
+  int64_t n = validStateLen(s.getType(), false);
+  return n == 2 ? getW(b, l, s, 1) : (n == 4 ? getW2(b, l, s, 2) : Value());
+}
+Value setState64(OpBuilder& b, Location l, Value s, Value v) {
+  int64_t n = validStateLen(s.getType(), false);
+  return n == 2 ? setW(b, l, s, 1, v)
+                : (n == 4 ? setW2(b, l, s, 2, v) : Value());
 }
 
 Value reshapeToTarget(OpBuilder& builder, Location loc, ShapedType destTy,
@@ -355,7 +298,7 @@ std::pair<ShapedType, int64_t> threeFry32Shape(ShapedType resultTy) {
   }
 
   llvm::SmallVector<int64_t> newShape(shape);
-  newShape[halfDim] = (newShape[halfDim] + 1) / 2;
+  newShape[halfDim] = (newShape[halfDim] - 1) / 2 + 1;
   if (halfDim == (newShape.size() - 1)) {
     newShape.push_back(1);
   }
@@ -374,6 +317,16 @@ LogicalResult generateLinalgThreeFry32(OpBuilder& builder, Location loc,
                                        ShapedType resultTy, Value& store,
                                        Value& result) {
   Type resultETy = resultTy.getElementType();
+  auto [intermediateType, halfDim] = threeFry32Shape(resultTy);
+  auto countOpt = checkedNumElements(intermediateType);
+  int64_t numElements = resultTy.getNumElements(), total = 0, padded = 0;
+  if (!countOpt ||
+      (numElements > 1 &&
+       (llvm::AddOverflow(resultTy.getDimSize(halfDim),
+                          resultTy.getDimSize(halfDim) & 1, padded) ||
+        llvm::MulOverflow(*countOpt, int64_t{2}, total))))
+    return failure();
+  int64_t count = *countOpt;
 
   // Extract the stateful values as an i64 and increment the state ahead.
   Value initialState = extractState64(builder, loc, store);
@@ -384,13 +337,6 @@ LogicalResult generateLinalgThreeFry32(OpBuilder& builder, Location loc,
 
   ArithOpBuilder key0(builder, loc, keys.first);
   ArithOpBuilder key1(builder, loc, keys.second);
-
-  // Compute the intermediate type we use to compute three fry values, including
-  // the dimension that was halved.
-  auto pair = threeFry32Shape(resultTy);
-  ShapedType intermediateType = pair.first;
-  int64_t halfDim = pair.second;
-  int64_t count = intermediateType.getNumElements();
 
   // Compute the number of random i64s generated and increment state.
   Value countVal =
@@ -417,12 +363,15 @@ LogicalResult generateLinalgThreeFry32(OpBuilder& builder, Location loc,
         // Grab three fry results and write to each array.
         auto split = runThreeFry2xi32(
             key0, key1, ArithOpBuilder(b, nestedLoc, initialState));
-        auto first = split.first.truncI(resultETy.getIntOrFloatBitWidth());
-        auto second = split.second.truncI(resultETy.getIntOrFloatBitWidth());
-        linalg::YieldOp::create(b, loc, ValueRange{first.val(), second.val()});
+        unsigned bw = resultETy.getIntOrFloatBitWidth();
+        Value r0 =
+            castOut(b, nestedLoc, split.first.truncI(bw).val(), resultETy);
+        Value r1 =
+            castOut(b, nestedLoc, split.second.truncI(bw).val(), resultETy);
+        linalg::YieldOp::create(b, nestedLoc, ValueRange{r0, r1});
       });
 
-  if (resultTy.getNumElements() == 1) {
+  if (numElements == 1) {
     result = reshapeToTarget(builder, loc, resultTy, generic.getResult(0));
     store = setState64(builder, loc, store, newState);
     return success();
@@ -440,8 +389,7 @@ LogicalResult generateLinalgThreeFry32(OpBuilder& builder, Location loc,
 
   // Collapse the concat dimension back into the parent.
   llvm::SmallVector<int64_t> collapseShape(resultTy.getShape());
-  collapseShape[halfDim] =
-      collapseShape[halfDim] + (collapseShape[halfDim] & 1);
+  collapseShape[halfDim] = padded;
   Value reshape = mlir::stablehlo::ReshapeOp::create(
       builder, loc, resultTy.clone(collapseShape), concatenate);
 
@@ -496,8 +444,9 @@ LogicalResult generateLinalgThreeFry64(OpBuilder& builder, Location loc,
         // i64.
         auto split = runThreeFry2xi32(
             key0, key1, ArithOpBuilder(b, nestedLoc, initialState));
-        Value result = fuseI32s(split.first, split.second).val();
-        linalg::YieldOp::create(b, nestedLoc, result);
+        Value res = castOut(
+            b, nestedLoc, fuseI32s(split.first, split.second).val(), resultETy);
+        linalg::YieldOp::create(b, nestedLoc, ValueRange{res});
       });
 
   store = setState64(builder, loc, store, newState);
@@ -546,19 +495,14 @@ PhiloxKey raiseKey(PhiloxKey key) {
 // The Philox PRNG has been proposed in:
 // Salmon et al. SC 2011. Parallel random numbers: as easy as 1, 2, 3.
 // http://www.thesalmons.org/john/random123/papers/random123sc11.pdf
-std::array<ArithOpBuilder, 4> runPhilox4x32(PhiloxKey key,
-                                            ArithOpBuilder state) {
-  ArithOpBuilder index = state.linalgIndex(0);
-  index = index.indexCast(64);
-  index = index + state;
-
-  // Split into the 2xi32 used for threefry.
-  std::pair<ArithOpBuilder, ArithOpBuilder> input = splitI64(index);
-  ArithOpBuilder input0 = input.first;
-  ArithOpBuilder input1 = input.second;
-
-  // We initialize the state as such to match the XLA implementation.
-  PhiloxState state4 = {input0, input1, key.first, key.second};
+PhiloxState runPhilox4x32(OpBuilder& b, Location l, PhiloxKey key, Value sLo,
+                          Value sHi) {
+  Value idx = arith::IndexCastOp::create(b, l, b.getI64Type(),
+                                         linalg::IndexOp::create(b, l, 0));
+  Value cLo = arith::AddIOp::create(b, l, sLo, idx);
+  auto [i0, i1] = splitI64({b, l, cLo});
+  auto [i2, i3] = splitI64({b, l, addCarry(b, l, sHi, cLo, sLo)});
+  PhiloxState state4 = {i0, i1, i2, i3};
 
   // We perform 10 rounds to match the XLA implementation.
   constexpr int kNumRounds = 10;
@@ -568,226 +512,64 @@ std::array<ArithOpBuilder, 4> runPhilox4x32(PhiloxKey key,
   return state4;
 }
 
-// Generates an array of primitive type U32 with the given shape containing
-// random bits generated by the Philox algorithm. Returns the array and the new
-// state of the random number generator.
-LogicalResult generateLinalgPhilox32(OpBuilder& builder, Location loc,
-                                     ShapedType resultTy, Value& store,
-                                     Value& result) {
-  Type resultETy = resultTy.getElementType();
-
-  Value initialState = extractState64(builder, loc, store);
-  if (!initialState) return failure();
-
-  std::pair<Value, Value> keys = extractKey32(builder, loc, store);
-  if (!keys.first || !keys.second) return failure();
-
-  int64_t numElements = resultTy.getNumElements();
-  int64_t count = (numElements + 3) / 4;
-  ShapedType intermediateType =
-      RankedTensorType::get({count, 1}, resultTy.getElementType());
-  int64_t concatDim = 1;
-
-  // Compute the number of random i64s generated and increment state.
-  Value countVal =
-      arith::ConstantOp::create(builder, loc, builder.getI64IntegerAttr(count));
-  Value newState = arith::AddIOp::create(builder, loc, initialState, countVal);
-
-  // set up four outputs
-  Value dest0 = tensor::EmptyOp::create(builder, loc,
-                                        ArrayRef<int64_t>({count}), resultETy);
-  Value dest1 = tensor::EmptyOp::create(builder, loc,
-                                        ArrayRef<int64_t>({count}), resultETy);
-  Value dest2 = tensor::EmptyOp::create(builder, loc,
-                                        ArrayRef<int64_t>({count}), resultETy);
-  Value dest3 = tensor::EmptyOp::create(builder, loc,
-                                        ArrayRef<int64_t>({count}), resultETy);
-
-  ShapedType destTy = cast<ShapedType>(dest0.getType());
-
-  SmallVector<AffineMap> indexingMaps(4, builder.getMultiDimIdentityMap(1));
-  SmallVector<utils::IteratorType> iterators(1, utils::IteratorType::parallel);
-
-  linalg::GenericOp generic = linalg::GenericOp::create(
-      builder, loc, TypeRange{destTy, destTy, destTy, destTy},
-      /*inputs=*/ValueRange(),
-      /*outputs=*/ValueRange{dest0, dest1, dest2, dest3},
-      /*indexingMaps=*/indexingMaps, iterators,
-      [&](OpBuilder& b, Location nestedLoc, ValueRange) {
-        auto output =
-            runPhilox4x32(PhiloxKey{ArithOpBuilder(b, nestedLoc, keys.first),
-                                    ArithOpBuilder(b, nestedLoc, keys.second)},
-                          ArithOpBuilder(b, nestedLoc, initialState));
-        auto out0 = output[0].truncI(resultETy.getIntOrFloatBitWidth());
-        auto out1 = output[1].truncI(resultETy.getIntOrFloatBitWidth());
-        auto out2 = output[2].truncI(resultETy.getIntOrFloatBitWidth());
-        auto out3 = output[3].truncI(resultETy.getIntOrFloatBitWidth());
-        linalg::YieldOp::create(
-            b, loc, ValueRange{out0.val(), out1.val(), out2.val(), out3.val()});
+LogicalResult generateLinalgPhilox(OpBuilder& b, Location loc, ShapedType resTy,
+                                   Value& store, Value& result) {
+  int64_t n = validStateLen(store.getType(), true),
+          numElems = resTy.getNumElements();
+  Type eTy = resTy.getElementType();
+  unsigned bw = eTy.getIntOrFloatBitWidth();
+  int64_t lanes = bw == 64 ? 2 : 4, count = (numElems - 1) / lanes + 1, tot = 0;
+  if (!n || (numElems > 1 && llvm::MulOverflow(count, lanes, tot)))
+    return failure();
+  // Match XLA RngBitGeneratorExpander: 2x64/4x32 set stateHi to key word.
+  Value sLo = n <= 3 ? getW(b, loc, store, 1) : getW2(b, loc, store, 2);
+  Value w0 = n <= 3 ? getW(b, loc, store, 0) : getW2(b, loc, store, 0);
+  auto kp = splitI64({b, loc, w0});
+  Value sHi =
+      n == 3 ? getW(b, loc, store, 2) : (n == 6 ? getW2(b, loc, store, 4) : w0);
+  Value newLo = arith::AddIOp::create(
+      b, loc, sLo,
+      arith::ConstantOp::create(b, loc, b.getI64IntegerAttr(count)));
+  SmallVector<Value, 4> outs;
+  for (int64_t i = 0; i < lanes; ++i)
+    outs.push_back(tensor::EmptyOp::create(b, loc, ArrayRef{count}, eTy));
+  auto gen = linalg::GenericOp::create(
+      b, loc, SmallVector<Type, 4>(lanes, outs[0].getType()), ValueRange(),
+      outs, SmallVector<AffineMap, 4>(lanes, b.getMultiDimIdentityMap(1)),
+      ArrayRef{utils::IteratorType::parallel},
+      [&](OpBuilder& nb, Location nl, ValueRange) {
+        auto o = runPhilox4x32(
+            nb, nl, {{nb, nl, kp.first.val()}, {nb, nl, kp.second.val()}}, sLo,
+            sHi);
+        SmallVector<Value, 4> y;
+        for (int64_t i = 0; i < lanes; ++i)
+          y.push_back(castOut(nb, nl,
+                              bw == 64 ? fuseI32s(o[2 * i], o[2 * i + 1]).val()
+                                       : o[i].truncI(bw).val(),
+                              eTy));
+        linalg::YieldOp::create(nb, nl, ValueRange(y));
       });
-
-  if (resultTy.getNumElements() == 1) {
-    result = reshapeToTarget(builder, loc, resultTy, generic.getResult(0));
-    store = setState64(builder, loc, store, newState);
-    return success();
+  if (numElems == 1) {
+    result = reshapeToTarget(b, loc, resTy, gen.getResult(0));
+  } else {
+    auto midTy = RankedTensorType::get({count, 1}, eTy);
+    SmallVector<Value, 4> rs;
+    for (int64_t i = 0; i < lanes; ++i)
+      rs.push_back(reshapeToTarget(b, loc, midTy, gen.getResult(i)));
+    int64_t f[2] = {tot, 1}, lim[2] = {numElems, 1}, z[2] = {0, 0},
+            u[2] = {1, 1};
+    Value cat = stablehlo::ConcatenateOp::create(b, loc, rs, 1);
+    Value flat = stablehlo::ReshapeOp::create(b, loc, resTy.clone(f), cat);
+    Value sl =
+        stablehlo::SliceOp::create(b, loc, midTy.clone(lim), flat, z, lim, u);
+    result = stablehlo::ReshapeOp::create(b, loc, resTy, sl);
   }
-
-  Value r0 =
-      reshapeToTarget(builder, loc, intermediateType, generic.getResult(0));
-  Value r1 =
-      reshapeToTarget(builder, loc, intermediateType, generic.getResult(1));
-  Value r2 =
-      reshapeToTarget(builder, loc, intermediateType, generic.getResult(2));
-  Value r3 =
-      reshapeToTarget(builder, loc, intermediateType, generic.getResult(3));
-
-  Value concatenate = mlir::stablehlo::ConcatenateOp::create(
-      builder, loc, ValueRange{r0, r1, r2, r3},
-      builder.getI64IntegerAttr(concatDim));
-
-  // Collapse the concat dimension back into the parent.
-  llvm::SmallVector<int64_t> collapseShape(intermediateType.getShape());
-  collapseShape[0] = collapseShape[0] * 4;
-  Value reshapeIntermediate = mlir::stablehlo::ReshapeOp::create(
-      builder, loc, resultTy.clone(collapseShape), concatenate);
-
-  // Slice to only the required results.
-  collapseShape[0] = resultTy.getNumElements();
-
-  llvm::SmallVector<int64_t> offset(collapseShape.size(), 0);
-  llvm::SmallVector<int64_t> stride(collapseShape.size(), 1);
-  Value slice = mlir::stablehlo::SliceOp::create(
-      builder, loc, intermediateType.clone(collapseShape), reshapeIntermediate,
-      offset, collapseShape, stride);
-  Value reshapeResult =
-      mlir::stablehlo::ReshapeOp::create(builder, loc, resultTy, slice);
-
-  // Set the new tensor values.
-  store = setState64(builder, loc, store, newState);
-  result = reshapeResult;
-
+  auto put = [&](int64_t i, Value v) {
+    return n <= 3 ? setW(b, loc, store, i, v) : setW2(b, loc, store, 2 * i, v);
+  };
+  store = put(1, newLo);
+  if (n % 3 == 0) store = put(2, addCarry(b, loc, sHi, newLo, sLo));
   return success();
-}
-
-LogicalResult generateLinalgPhilox64(OpBuilder& builder, Location loc,
-                                     ShapedType resultTy, Value& store,
-                                     Value& result) {
-  Type resultETy = resultTy.getElementType();
-
-  Value initialState = extractState64(builder, loc, store);
-  if (!initialState) return failure();
-
-  std::pair<Value, Value> keys = extractKey32(builder, loc, store);
-  if (!keys.first || !keys.second) return failure();
-
-  int64_t numElements = resultTy.getNumElements();
-  int64_t count = (numElements + 1) / 2;
-  ShapedType intermediateType =
-      RankedTensorType::get({count, 1}, resultTy.getElementType());
-  int64_t concatDim = 1;
-
-  // Compute the number of random i64s generated and increment state.
-  Value countVal =
-      arith::ConstantOp::create(builder, loc, builder.getI64IntegerAttr(count));
-  Value newState = arith::AddIOp::create(builder, loc, initialState, countVal);
-
-  // set up four outputs
-  Value dest0 = tensor::EmptyOp::create(builder, loc,
-                                        ArrayRef<int64_t>({count}), resultETy);
-  Value dest1 = tensor::EmptyOp::create(builder, loc,
-                                        ArrayRef<int64_t>({count}), resultETy);
-  ShapedType destTy = cast<ShapedType>(dest0.getType());
-
-  SmallVector<AffineMap> indexingMaps(2, builder.getMultiDimIdentityMap(1));
-  SmallVector<utils::IteratorType> iterators(1, utils::IteratorType::parallel);
-
-  linalg::GenericOp generic = linalg::GenericOp::create(
-      builder, loc, TypeRange{destTy, destTy},
-      /*inputs=*/ValueRange(),
-      /*outputs=*/ValueRange{dest0, dest1},
-      /*indexingMaps=*/indexingMaps, iterators,
-      [&](OpBuilder& b, Location nestedLoc, ValueRange) {
-        auto output =
-            runPhilox4x32(PhiloxKey{ArithOpBuilder(b, nestedLoc, keys.first),
-                                    ArithOpBuilder(b, nestedLoc, keys.second)},
-                          ArithOpBuilder(b, nestedLoc, initialState));
-        auto out0 = output[0];
-        auto out1 = output[1];
-        auto out2 = output[2];
-        auto out3 = output[3];
-        Value result1 = fuseI32s(out0, out1).val();
-        Value result2 = fuseI32s(out2, out3).val();
-        linalg::YieldOp::create(b, loc, ValueRange{result1, result2});
-      });
-
-  if (resultTy.getNumElements() == 1) {
-    result = reshapeToTarget(builder, loc, resultTy, generic.getResult(0));
-    store = setState64(builder, loc, store, newState);
-    return success();
-  }
-
-  Value r0 =
-      reshapeToTarget(builder, loc, intermediateType, generic.getResult(0));
-  Value r1 =
-      reshapeToTarget(builder, loc, intermediateType, generic.getResult(1));
-  Value concatenate = mlir::stablehlo::ConcatenateOp::create(
-      builder, loc, ValueRange{r0, r1}, builder.getI64IntegerAttr(concatDim));
-
-  // Collapse the concat dimension back into the parent.
-  llvm::SmallVector<int64_t> collapseShape(intermediateType.getShape());
-  collapseShape[0] = collapseShape[0] * 2;
-  Value reshapeIntermediate = mlir::stablehlo::ReshapeOp::create(
-      builder, loc, resultTy.clone(collapseShape), concatenate);
-
-  // Slice to only the required results.
-  collapseShape[0] = resultTy.getNumElements();
-
-  llvm::SmallVector<int64_t> offset(collapseShape.size(), 0);
-  llvm::SmallVector<int64_t> stride(collapseShape.size(), 1);
-  Value slice = mlir::stablehlo::SliceOp::create(
-      builder, loc, intermediateType.clone(collapseShape), reshapeIntermediate,
-      offset, collapseShape, stride);
-  Value reshapeResult =
-      mlir::stablehlo::ReshapeOp::create(builder, loc, resultTy, slice);
-
-  // Set the new tensor values.
-  store = setState64(builder, loc, store, newState);
-  result = reshapeResult;
-
-  return success();
-}
-
-LogicalResult generateLinalgThreeFry(OpBuilder& builder, Location loc,
-                                     ShapedType resultTy, Value& state,
-                                     Value& result) {
-  Type eTy = resultTy.getElementType();
-  unsigned bitwidth = eTy.getIntOrFloatBitWidth();
-
-  if (bitwidth == 64) {
-    return generateLinalgThreeFry64(builder, loc, resultTy, state, result);
-  }
-  if (bitwidth == 32 || bitwidth == 16 || bitwidth == 8) {
-    return generateLinalgThreeFry32(builder, loc, resultTy, state, result);
-  }
-
-  return failure();
-}
-
-LogicalResult generateLinalgPhilox(OpBuilder& builder, Location loc,
-                                   ShapedType resultTy, Value& state,
-                                   Value& result) {
-  Type eTy = resultTy.getElementType();
-  unsigned bitwidth = eTy.getIntOrFloatBitWidth();
-  if (bitwidth == 64) {
-    return generateLinalgPhilox64(builder, loc, resultTy, state, result);
-  }
-
-  // The 32 bit implementation trancates to result eTy.
-  if (bitwidth == 32 || bitwidth == 16 || bitwidth == 8) {
-    return generateLinalgPhilox32(builder, loc, resultTy, state, result);
-  }
-
-  return failure();
 }
 
 struct RngBitGeneratorConverter final
@@ -798,35 +580,33 @@ struct RngBitGeneratorConverter final
       mlir::stablehlo::RngBitGeneratorOp op, OpAdaptor adaptor,
       ConversionPatternRewriter& rewriter) const override {
     Location loc = op.getLoc();
-    Value state = adaptor.getInitialState();
-    auto resultTy = dyn_cast_or_null<ShapedType>(
-        getTypeConverter()->convertType(op.getResult(1).getType()));
-    if (!resultTy) {
-      return rewriter.notifyMatchFailure(op, "type conversion failed");
-    }
-
-    if (op.getRngAlgorithm() == mlir::stablehlo::RngAlgorithm::THREE_FRY) {
-      Value random;
-      if (failed(
-              generateLinalgThreeFry(rewriter, loc, resultTy, state, random))) {
-        return failure();
-      }
-      rewriter.replaceOp(op, {state, random});
-      return success();
-    }
-
-    if (op.getRngAlgorithm() == mlir::stablehlo::RngAlgorithm::PHILOX ||
-        op.getRngAlgorithm() == mlir::stablehlo::RngAlgorithm::DEFAULT) {
-      Value random;
-      if (failed(
-              generateLinalgPhilox(rewriter, loc, resultTy, state, random))) {
-        return failure();
-      }
-      rewriter.replaceOp(op, {state, random});
-      return success();
-    }
-
-    return failure();
+    Value state = adaptor.getInitialState(), random;
+    RngAlgorithm alg = op.getRngAlgorithm();
+    bool isPhilox = alg == RngAlgorithm::PHILOX || alg == RngAlgorithm::DEFAULT;
+    auto* tc = getTypeConverter();
+    auto outStTy =
+        dyn_cast_or_null<RankedTensorType>(tc->convertType(op.getType(0)));
+    auto resTy =
+        dyn_cast_or_null<RankedTensorType>(tc->convertType(op.getType(1)));
+    auto n = checkedNumElements(resTy);
+    Type eTy = n ? resTy.getElementType() : Type();
+    unsigned bw =
+        eTy && eTy.isSignlessIntOrFloat() ? eTy.getIntOrFloatBitWidth() : 0;
+    if ((!isPhilox && alg != RngAlgorithm::THREE_FRY) ||
+        !validStateLen(state.getType(), isPhilox) || !outStTy ||
+        (bw != 8 && bw != 16 && bw != 32 && bw != 64) ||
+        (state.getType() != outStTy &&
+         !tensor::CastOp::areCastCompatible(state.getType(), outStTy)) ||
+        (*n && failed((isPhilox ? generateLinalgPhilox
+                                : (bw == 64 ? generateLinalgThreeFry64
+                                            : generateLinalgThreeFry32))(
+                   rewriter, loc, resTy, state, random))))
+      return failure();
+    if (!*n) random = getEmptyTensor(rewriter, loc, resTy, {});
+    if (state.getType() != outStTy)
+      state = tensor::CastOp::create(rewriter, loc, outStTy, state);
+    rewriter.replaceOp(op, {state, random});
+    return success();
   }
 };
 
@@ -842,19 +622,21 @@ struct RngUniformConversion final
       return failure();
     }
     // TODO(raikonenfnu): Handle other element types as well.
-    auto minTy = dyn_cast<ShapedType>(adaptor.getA().getType());
-    auto maxTy = dyn_cast<ShapedType>(adaptor.getB().getType());
-    if (!isa<FloatType>(minTy.getElementType()) ||
-        !isa<FloatType>(maxTy.getElementType())) {
-      return rewriter.notifyMatchFailure(
-          op, "expected min/max for rng op to be FloatType");
-    }
-    auto targetTy = dyn_cast_or_null<ShapedType>(
+    auto minTy = dyn_cast<RankedTensorType>(adaptor.getA().getType());
+    auto maxTy = dyn_cast<RankedTensorType>(adaptor.getB().getType());
+    auto shapeTy = dyn_cast<RankedTensorType>(adaptor.getShape().getType());
+    auto targetTy = dyn_cast_or_null<RankedTensorType>(
         getTypeConverter()->convertType(op.getType()));
-    if (!targetTy) {
-      return rewriter.notifyMatchFailure(
-          op, "expected target shape of rng op to be ShapedType");
-    }
+    auto targetETy =
+        targetTy ? dyn_cast<FloatType>(targetTy.getElementType()) : FloatType();
+    if (!minTy || !maxTy || !shapeTy || !targetETy || minTy.getRank() != 0 ||
+        maxTy.getRank() != 0 || shapeTy.getRank() != 1 ||
+        (!shapeTy.isDynamicDim(0) &&
+         shapeTy.getDimSize(0) != targetTy.getRank()) ||
+        minTy.getElementType() != targetETy ||
+        maxTy.getElementType() != targetETy ||
+        isa<Float8E8M0FNUType, FloatTF32Type>(targetETy))
+      return failure();
     auto loc = op.getLoc();
     Value emptyTensor =
         getEmptyTensorFor(rewriter, loc, targetTy, op, adaptor.getOperands());
@@ -897,17 +679,23 @@ struct RngUniformConversion final
                 arith::AddIOp::create(b, loc, multRes, incrementStep);
             updateVec.push_back(incRes);
           }
-          // Scaling = (max - min) * const(F64, 2.3283064E-10)
-          // which is derived from rand(min,max) = rand()/(RAND_MAX/(max-min)).
-          Value epsilon = arith::ConstantOp::create(
-              b, loc, b.getFloatAttr(args[0].getType(), 2.3283064E-10));
-          Value range = arith::SubFOp::create(b, loc, args[1], args[0]);
-          Value scale = arith::MulFOp::create(b, loc, range, epsilon);
-          // Res = cast(T, cast(F64, tempN) * scaling + min)
-          Value updateCast = arith::UIToFPOp::create(
-              b, loc, targetTy.getElementType(), updateVec.back());
-          Value scaleUpdate = arith::MulFOp::create(b, loc, updateCast, scale);
-          Value res = arith::AddFOp::create(b, loc, scaleUpdate, args[0]);
+          // Promote sub-f32 floats to f32 so 2^-32 and uitofp stay finite.
+          bool wide = targetETy.getWidth() < 32;
+          Type calcTy = wide ? Type(b.getF32Type()) : Type(targetETy);
+          auto ext = [&](Value x) -> Value {
+            return wide ? arith::ExtFOp::create(b, loc, calcTy, x,
+                                                arith::ExtFOp::Properties{}, {})
+                        : x;
+          };
+          Value lo = ext(args[0]), hi = ext(args[1]);
+          Value eps = arith::ConstantOp::create(
+              b, loc, b.getFloatAttr(calcTy, 2.3283064E-10));
+          Value scale = arith::MulFOp::create(
+              b, loc, arith::SubFOp::create(b, loc, hi, lo), eps);
+          Value rnd = arith::UIToFPOp::create(b, loc, calcTy, updateVec.back());
+          Value res = arith::AddFOp::create(
+              b, loc, arith::MulFOp::create(b, loc, rnd, scale), lo);
+          if (wide) res = arith::TruncFOp::create(b, loc, targetETy, res);
           linalg::YieldOp::create(b, loc, res);
         },
         linalg::getPrunedAttributeList(op));
