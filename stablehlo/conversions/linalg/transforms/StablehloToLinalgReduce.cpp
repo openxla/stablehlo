@@ -19,6 +19,7 @@ limitations under the License.
 // times.
 
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <type_traits>
 
@@ -26,6 +27,7 @@ limitations under the License.
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Casting.h"
+#include "llvm/Support/MathExtras.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Linalg/IR/Linalg.h"
 #include "mlir/Dialect/Linalg/Utils/Utils.h"
@@ -57,12 +59,21 @@ namespace {
 static bool isUnsupported(mlir::stablehlo::ReduceOp op) {
   // Empty reductions are not supported. We expect canonicalization patterns to
   // handle them.
-  if (op.getDimensions().empty()) return true;
+  if (op.getDimensions().empty() || op.getInputs().empty()) return true;
 
   // We require all reduce shapes to be the same, up to the element types, so
   // we can just the first operand and the first result as a representative.
-  auto inputTy = cast<RankedTensorType>(op.getInputs().getType().front());
-  return llvm::is_contained(inputTy.getShape(), 0);
+  auto inputTy = dyn_cast<RankedTensorType>(op.getInputs().getType().front());
+  return !inputTy || llvm::is_contained(inputTy.getShape(), 0);
+}
+
+bool hasConvertedElementTypes(ValueRange values, const TypeConverter& tc,
+                              bool requireScalar = false) {
+  return llvm::all_of(values, [&](Value v) {
+    auto ty = dyn_cast<RankedTensorType>(v.getType());
+    return ty && (!requireScalar || ty.getRank() == 0) &&
+           tc.convertType(ty.getElementType());
+  });
 }
 
 /// Returns a permutation AffineMap that puts all reduction dimensions to the
@@ -142,9 +153,17 @@ struct ReduceOpToGenericConverter final
 
     int numOperands = static_cast<int>(adaptor.getInputs().size());
 
-    if (llvm::any_of(adaptor.getInputs(), [](Value v) {
-          return !isa<RankedTensorType>(v.getType());
-        })) {
+    if (llvm::any_of(
+            adaptor.getInputs(),
+            [](Value v) { return !isa<RankedTensorType>(v.getType()); }) ||
+        llvm::any_of(adaptor.getInitValues(),
+                     [](Value v) {
+                       auto ty = dyn_cast<RankedTensorType>(v.getType());
+                       return !ty || ty.getRank() != 0;
+                     }) ||
+        !hasConvertedElementTypes(op.getInputs(), *typeConverter) ||
+        !hasConvertedElementTypes(op.getInitValues(), *typeConverter,
+                                  /*requireScalar=*/true)) {
       return rewriter.notifyMatchFailure(op, "expects known-rank args");
     }
     auto srcRank = cast<ShapedType>(adaptor.getInputs()[0].getType()).getRank();
@@ -152,7 +171,9 @@ struct ReduceOpToGenericConverter final
     SmallVector<int64_t> reductionDims = llvm::to_vector(op.getDimensions());
 
     SmallVector<Type> resultTypes;
-    if (failed(typeConverter->convertTypes(op.getResultTypes(), resultTypes)))
+    if (failed(typeConverter->convertTypes(op.getResultTypes(), resultTypes)) ||
+        llvm::any_of(resultTypes,
+                     [](Type t) { return !isa<RankedTensorType>(t); }))
       return failure();
 
     SmallVector<Value> outputs;
@@ -258,7 +279,12 @@ struct ReduceOpToReduceConverter final
     SmallVector<Value> outputs;
     SmallVector<RankedTensorType> operandTypes, initTypes;
     SmallVector<Type> resultTypes;
-    if (failed(typeConverter->convertTypes(op.getResultTypes(), resultTypes)))
+    if (!hasConvertedElementTypes(adaptor.getInputs(), *typeConverter) ||
+        !hasConvertedElementTypes(adaptor.getInitValues(), *typeConverter,
+                                  /*requireScalar=*/true) ||
+        failed(typeConverter->convertTypes(op.getResultTypes(), resultTypes)) ||
+        llvm::any_of(resultTypes,
+                     [](Type t) { return !isa<RankedTensorType>(t); }))
       return failure();
 
     Location loc = op.getLoc();
@@ -351,7 +377,21 @@ struct ReduceWindowOpOnTensorsGenericConversion final
     Location loc = op.getLoc();
     llvm::SmallVector<Value> initValues = adaptor.getInitValues();
     llvm::SmallVector<Type> resultTypes;
-    if (failed(typeConverter->convertTypes(op.getResultTypes(), resultTypes)))
+    if (initValues.empty() || adaptor.getInputs().size() != initValues.size() ||
+        failed(typeConverter->convertTypes(op.getResultTypes(), resultTypes)) ||
+        resultTypes.size() != initValues.size() ||
+        llvm::any_of(
+            adaptor.getInputs(),
+            [](Value v) { return !isa<RankedTensorType>(v.getType()); }) ||
+        llvm::any_of(initValues,
+                     [](Value v) {
+                       auto ty = dyn_cast<RankedTensorType>(v.getType());
+                       return !ty || ty.getRank() != 0;
+                     }) ||
+        llvm::any_of(resultTypes, [](Type t) {
+          auto ty = dyn_cast<RankedTensorType>(t);
+          return !ty || !ty.hasStaticShape();
+        }))
       return failure();
     auto numOperands = initValues.size();
 
@@ -509,13 +549,18 @@ struct ReduceWindowOpConversion final
   /// `result_index + getInputs().size`th arguments of the body.
   static Operation* getReductionOp(mlir::stablehlo::ReduceWindowOp op,
                                    int resultIndex) {
-    auto returnOp =
-        cast<mlir::stablehlo::ReturnOp>(op.getBody().front().getTerminator());
+    if (op.getBody().empty()) return nullptr;
+    Block& body = op.getBody().front();
+    auto returnOp = dyn_cast<mlir::stablehlo::ReturnOp>(body.getTerminator());
+    if (!returnOp ||
+        static_cast<size_t>(resultIndex) >= returnOp.getResults().size())
+      return nullptr;
     Operation* computeOp = returnOp.getResults()[resultIndex].getDefiningOp();
-    if (computeOp->getNumOperands() != 2) return nullptr;
+    if (!computeOp || computeOp->getNumOperands() != 2) return nullptr;
     auto arg0 = llvm::dyn_cast<BlockArgument>(computeOp->getOperand(0));
     auto arg1 = llvm::dyn_cast<BlockArgument>(computeOp->getOperand(1));
-    if (!arg0 || !arg1) return nullptr;
+    if (!arg0 || !arg1 || arg0.getOwner() != &body || arg1.getOwner() != &body)
+      return nullptr;
     int64_t arg0Num = arg0.getArgNumber();
     int64_t arg1Num = arg1.getArgNumber();
     int64_t otherArgIndex = resultIndex + op.getInputs().size();
@@ -541,8 +586,10 @@ struct ReduceWindowOpConversion final
 
   static PoolingType getPoolingType(mlir::stablehlo::ReduceWindowOp reduceOp,
                                     int resultIndex) {
-    auto rank = llvm::cast<ShapedType>(reduceOp.getResultTypes()[resultIndex])
-                    .getRank();
+    auto resTy = llvm::dyn_cast<RankedTensorType>(
+        reduceOp.getResultTypes()[resultIndex]);
+    if (!resTy) return PoolingType::kInvalid;
+    auto rank = resTy.getRank();
     if (Operation* op = getReductionOp(reduceOp, resultIndex)) {
       if (isa<mlir::stablehlo::MinOp>(*op) && rank == 4)
         return PoolingType::k2DMin;
@@ -564,7 +611,12 @@ struct ReduceWindowOpConversion final
       mlir::stablehlo::ReduceWindowOp op, OpAdaptor adaptor,
       ConversionPatternRewriter& rewriter) const override {
     auto loc = op.getLoc();
-    int rank = llvm::cast<ShapedType>(op.getResultTypes()[0]).getRank();
+    if (op->getNumResults() == 0) return failure();
+    auto firstResTy = llvm::dyn_cast<RankedTensorType>(op.getResultTypes()[0]);
+    if (!firstResTy) {
+      return rewriter.notifyMatchFailure(op, "expected ranked result type");
+    }
+    int rank = firstResTy.getRank();
     if (rank != 4 && rank != 5) {
       return rewriter.notifyMatchFailure(
           op, "expected NHWC/NDHWC pooling-based op");
@@ -598,41 +650,60 @@ struct ReduceWindowOpConversion final
           op, "expected window_dimensions to be [1,x,y,(z),1]");
     }
 
-    Attribute strides;
-    SmallVector<int64_t> vec;
+    SmallVector<int64_t> strideVec(rank - 2, 1), dilationVec(rank - 2, 1);
     if (op.getWindowStridesAttr()) {
-      for (int i = 1; i < lastDim; ++i) {
-        vec.push_back(op.getWindowStrides().value()[i]);
-      }
-    } else {
-      vec.assign(rank - 2, 1);
+      for (int i = 1; i < lastDim; ++i)
+        strideVec[i - 1] = op.getWindowStrides().value()[i];
     }
-    strides = rewriter.getI64VectorAttr(vec);
-
-    Attribute dilations;
-    vec.clear();
     if (op.getWindowDilations()) {
-      for (int i = 1; i < lastDim; ++i) {
-        vec.push_back(op.getWindowDilations().value()[i]);
-      }
-    } else {
-      vec.assign(rank - 2, 1);
+      for (int i = 1; i < lastDim; ++i)
+        dilationVec[i - 1] = op.getWindowDilations().value()[i];
     }
-    dilations = rewriter.getI64VectorAttr(vec);
-
-    SmallVector<Value> poolingOps;
+    SmallVector<int64_t, 3> effectiveWindowSizes;
+    for (size_t i = 0; i < fakeWindowShapes.size(); ++i) {
+      int64_t span = 0, eff = 0;
+      if (fakeWindowShapes[i] < 1 || strideVec[i] < 1 || dilationVec[i] < 1 ||
+          llvm::MulOverflow(fakeWindowShapes[i] - 1, dilationVec[i], span) ||
+          llvm::AddOverflow(span, int64_t{1}, eff)) {
+        return rewriter.notifyMatchFailure(op, "invalid window parameters");
+      }
+      effectiveWindowSizes.push_back(eff);
+    }
 
     ValueRange operands = adaptor.getInputs();
     ValueRange initValues = adaptor.getInitValues();
-    for (auto it : llvm::zip(op.getResults(), operands, initValues)) {
-      OpResult result = std::get<0>(it);
-      Value input = std::get<1>(it);
-      Value initValue = std::get<2>(it);
-      auto resultType = cast<ShapedType>(result.getType());
-      if (!cast<ShapedType>(input.getType()).getElementType().isF32()) {
+    SmallVector<Type> resultTypes;
+    if (failed(typeConverter->convertTypes(op.getResultTypes(), resultTypes)) ||
+        operands.size() != resultTypes.size() ||
+        initValues.size() != resultTypes.size()) {
+      return failure();
+    }
+    SmallVector<PoolingType> poolingTypes;
+    for (size_t i = 0; i < resultTypes.size(); ++i) {
+      auto resTy = dyn_cast<RankedTensorType>(resultTypes[i]);
+      auto inTy = dyn_cast<RankedTensorType>(operands[i].getType());
+      auto initTy = dyn_cast<RankedTensorType>(initValues[i].getType());
+      if (!resTy || !inTy || !initTy || resTy.getRank() != rank ||
+          inTy.getRank() != rank || initTy.getRank() != 0 ||
+          !inTy.getElementType().isF32() || !initTy.getElementType().isF32() ||
+          !resTy.getElementType().isF32()) {
         return rewriter.notifyMatchFailure(op,
                                            "expected element type to be f32");
       }
+      PoolingType pt = getPoolingType(op, static_cast<int>(i));
+      if (pt == PoolingType::kInvalid) {
+        return rewriter.notifyMatchFailure(op, "unknown reduction operation");
+      }
+      poolingTypes.push_back(pt);
+    }
+
+    Attribute strides = rewriter.getI64VectorAttr(strideVec);
+    Attribute dilations = rewriter.getI64VectorAttr(dilationVec);
+    SmallVector<Value> poolingOps;
+    for (size_t idx = 0; idx < resultTypes.size(); ++idx) {
+      Value input = operands[idx];
+      Value initValue = initValues[idx];
+      auto resultType = cast<RankedTensorType>(resultTypes[idx]);
 
       // Create a fake window dimension.
       auto fakeWindowDims = tensor::EmptyOp::create(
@@ -648,27 +719,24 @@ struct ReduceWindowOpConversion final
           resultDynamicDims.push_back(dimSize);
         } else {
           auto i = en.index() - 1;
-          auto stride =
-              llvm::cast<DenseIntElementsAttr>(strides).getValues<int64_t>()[i];
-          auto dilation = llvm::cast<DenseIntElementsAttr>(dilations)
-                              .getValues<int64_t>()[i];
-          // let j = i * stride
-          // output[i] = reduce( input[j, j + window_size * dilation) )
-          Value offset = arith::ConstantIndexOp::create(
-              rewriter, loc, fakeWindowShapes[i] * dilation);
-          dimSize = arith::SubIOp::create(rewriter, loc, dimSize, offset);
-          dimSize = arith::DivUIOp::create(
-              rewriter, loc, dimSize,
-              arith::ConstantIndexOp::create(rewriter, loc, stride));
-          dimSize = arith::AddIOp::create(
-              rewriter, loc, dimSize,
+          Value eff = arith::ConstantIndexOp::create(rewriter, loc,
+                                                     effectiveWindowSizes[i]);
+          Value tooSmall = arith::CmpIOp::create(
+              rewriter, loc, arith::CmpIPredicate::ult, dimSize, eff);
+          Value count = arith::SubIOp::create(rewriter, loc, dimSize, eff);
+          count = arith::DivUIOp::create(
+              rewriter, loc, count,
+              arith::ConstantIndexOp::create(rewriter, loc, strideVec[i]));
+          count = arith::AddIOp::create(
+              rewriter, loc, count,
               arith::ConstantIndexOp::create(rewriter, loc, 1));
-          resultDynamicDims.push_back(dimSize);
+          resultDynamicDims.push_back(arith::SelectOp::create(
+              rewriter, loc, tooSmall,
+              arith::ConstantIndexOp::create(rewriter, loc, 0), count));
         }
       }
-      Value emptyTensor = tensor::EmptyOp::create(
-          rewriter, loc, resultType.getShape(), resultType.getElementType(),
-          resultDynamicDims);
+      Value emptyTensor =
+          getEmptyTensor(rewriter, loc, resultType, resultDynamicDims);
 
       initValue = tensor::ExtractOp::create(rewriter, loc, initValue);
       Value filledInitTensor =
@@ -683,7 +751,7 @@ struct ReduceWindowOpConversion final
                 .getOperation());
       };
       linalg::LinalgOp poolingOp;
-      PoolingType poolingType = getPoolingType(op, result.getResultNumber());
+      PoolingType poolingType = poolingTypes[idx];
       switch (poolingType) {
         case PoolingType::k2DMin: {
           poolingOp = createOp(static_cast<linalg::PoolingNhwcMinOp*>(nullptr));
