@@ -67,3 +67,13 @@ cmake -GNinja \
 # Build and Test StableHLO
 cd "$STABLEHLO_BUILD_DIR" || exit
 ninja check-stablehlo-ci
+
+# Downstream users need both the source headers and their TableGen includes.
+header_prefix=$(mktemp -d)
+trap 'rm -rf "$header_prefix"' EXIT
+cmake --install . --prefix "$header_prefix" --component StablehloHeaders
+dialect_dir="$header_prefix/include/stablehlo/dialect"
+test -s "$dialect_dir/StablehloOps.h"
+test -s "$dialect_dir/StablehloOps.td"
+test -s "$dialect_dir/StablehloOps.h.inc"
+test ! -e "$dialect_dir/StablehloOps.cpp.inc"
