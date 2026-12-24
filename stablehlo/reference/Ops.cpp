@@ -1223,8 +1223,9 @@ Tensor addOp(const Tensor& lhs, const Tensor& rhs, ShapedType resultType) {
   return result;
 }
 
-Token afterAllOp(ArrayRef<Token> inputs, MLIRContext* context) {
-  return Token(context);
+reference::Token afterAllOp(ArrayRef<reference::Token> inputs,
+                            MLIRContext* context) {
+  return reference::Token(context);
 }
 
 SmallVector<InterpreterValue> allGatherOp(
@@ -2213,7 +2214,8 @@ Tensor getDimensionSizeOp(const Tensor& operand, Axis dimension,
   return result;
 }
 
-InterpreterValue getTupleElementOp(const Tuple& operand, int32_t index) {
+InterpreterValue getTupleElementOp(const reference::Tuple& operand,
+                                   int32_t index) {
   return operand.get(index);
 }
 
@@ -2232,7 +2234,7 @@ Tensor imagOp(const Tensor& operand, ShapedType resultType) {
   return result;
 }
 
-SmallVector<InterpreterValue> infeedOp(Token token, Process* process,
+SmallVector<InterpreterValue> infeedOp(reference::Token token, Process* process,
                                        Region& region, Scope& scope) {
   if (!process)
     llvm::report_fatal_error(
@@ -2355,7 +2357,8 @@ Tensor orOp(const Tensor& lhs, const Tensor& rhs, ShapedType resultType) {
   return result;
 }
 
-Token outfeedOp(ArrayRef<Tensor> inputs, Token token, Process* process) {
+reference::Token outfeedOp(ArrayRef<Tensor> inputs, reference::Token token,
+                           Process* process) {
   if (!process)
     llvm::report_fatal_error(
         "outfeed is only supported when run via interpreter.run_parallel");
@@ -2410,8 +2413,8 @@ Tensor realOp(const Tensor& operand, ShapedType resultType) {
   return result;
 }
 
-SmallVector<InterpreterValue> recvOp(Token token, ChannelId channelId,
-                                     Process* process) {
+SmallVector<InterpreterValue> recvOp(reference::Token token,
+                                     ChannelId channelId, Process* process) {
   SmallVector<InterpreterValue> results;
   for (const auto& tensor : process->recv(channelId)) results.push_back(tensor);
   results.push_back(token);
@@ -2749,8 +2752,8 @@ Tensor selectOp(const Tensor& pred, const Tensor& onTrue, const Tensor& onFalse,
   return result;
 }
 
-Token sendOp(ArrayRef<Tensor> inputs, Token token, ChannelId channelId,
-             Process* process) {
+reference::Token sendOp(ArrayRef<Tensor> inputs, reference::Token token,
+                        ChannelId channelId, Process* process) {
   process->send(inputs, channelId);
   return token;
 }
@@ -2999,8 +3002,8 @@ Tensor triangularSolveOp(const Tensor& A, const Tensor& b, bool leftSide,
   return result;
 }
 
-Tuple tupleOp(ArrayRef<InterpreterValue> val, TupleType resultType) {
-  return Tuple(val, resultType);
+reference::Tuple tupleOp(ArrayRef<InterpreterValue> val, TupleType resultType) {
+  return reference::Tuple(val, resultType);
 }
 
 SmallVector<InterpreterValue> whileOp(SmallVector<InterpreterValue> operand,

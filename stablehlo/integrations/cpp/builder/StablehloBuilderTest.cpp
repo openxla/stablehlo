@@ -98,6 +98,25 @@ TEST(MlirBuilderTest, SmokeTest) {
   EXPECT_EQ(expected, debugString(*module));
 }
 
+TEST(MlirBuilderTest, TupleWithReferenceInterpreter) {
+  StablehloModuleBuilder mb;
+  auto& context = mb->getContext();
+  auto token = afterAllOp({}, &context);
+  reference::Tuple tuple =
+      tupleOp({token}, TupleType::get(&context, {token.getType()}));
+  EXPECT_TRUE(getTupleElementOp(tuple, 0).isToken());
+
+  {
+    func::FunctionBuilder fb(mb.get(), "main");
+    auto arg = func::Argument(fb, token.getType());
+    auto result = Tuple(fb, {arg});
+    EXPECT_EQ(result.getType(), tuple.getType());
+    func::Return(fb, {result});
+  }
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_TRUE(succeeded(mlir::verify(*module)));
+}
+
 TEST(MlirBuilderTest, BinaryOps) {
   std::string expected = R"mlir(module {
   func.func @main(%arg0: tensor<2xi64>) -> tensor<2xi64> {

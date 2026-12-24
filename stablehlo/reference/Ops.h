@@ -33,7 +33,8 @@ namespace stablehlo {
 // Evaluators for StableHLO ops.
 Tensor absOp(const Tensor& operand, ShapedType resultType);
 Tensor addOp(const Tensor& lhs, const Tensor& rhs, ShapedType resultType);
-Token afterAllOp(ArrayRef<Token> inputs, MLIRContext* context);
+reference::Token afterAllOp(ArrayRef<reference::Token> inputs,
+                            MLIRContext* context);
 SmallVector<InterpreterValue> allGatherOp(
     ArrayRef<Tensor> operands, int64_t allGatherDim,
     SmallVector<SmallVector<uint32_t>> replicaGroups, ChannelId channelId,
@@ -118,12 +119,13 @@ Tensor gatherOp(const Tensor& operand, const Tensor& startIndices,
                 bool indicesAreSorted, ShapedType resultType);
 Tensor getDimensionSizeOp(const Tensor& operand, Axis dimension,
                           ShapedType resultType);
-InterpreterValue getTupleElementOp(const class Tuple& operand, int32_t index);
+InterpreterValue getTupleElementOp(const reference::Tuple& operand,
+                                   int32_t index);
 SmallVector<InterpreterValue> ifOp(const Tensor& pred, Region& trueBranch,
                                    Region& falseBranch, Process* process,
                                    Scope& scope);
 Tensor imagOp(const Tensor& operand, ShapedType resultType);
-SmallVector<InterpreterValue> infeedOp(Token token, Process* process,
+SmallVector<InterpreterValue> infeedOp(reference::Token token, Process* process,
                                        Region& region, Scope& scope);
 Tensor iotaOp(Axis iotaDimension, ShapedType resultType);
 Tensor isFiniteOp(const Tensor& operand, ShapedType resultType);
@@ -141,7 +143,8 @@ Tensor notOp(const Tensor& operand, ShapedType resultType);
 SmallVector<InterpreterValue> optimizationBarrierOp(
     ArrayRef<InterpreterValue> operand);
 Tensor orOp(const Tensor& lhs, const Tensor& rhs, ShapedType resultType);
-Token outfeedOp(ArrayRef<Tensor> inputs, Token token, Process* process);
+reference::Token outfeedOp(ArrayRef<Tensor> inputs, reference::Token token,
+                           Process* process);
 Tensor padOp(const Tensor& operand, const Tensor& paddingValue,
              const Sizes& edgePaddingLow, const Sizes& interiorPadding,
              ShapedType resultType);
@@ -149,8 +152,8 @@ Tensor partitionIdOp(Process* process, MLIRContext* context);
 Tensor populationCountOp(const Tensor& operand, ShapedType resultType);
 Tensor powerOp(const Tensor& lhs, const Tensor& rhs, ShapedType resultType);
 Tensor realOp(const Tensor& operand, ShapedType resultType);
-SmallVector<InterpreterValue> recvOp(Token token, ChannelId channelId,
-                                     Process* process);
+SmallVector<InterpreterValue> recvOp(reference::Token token,
+                                     ChannelId channelId, Process* process);
 SmallVector<Tensor> reduceOp(ArrayRef<Tensor> inputs,
                              ArrayRef<Tensor> initValues,
                              const Axes& dimensions, Region& body,
@@ -193,8 +196,8 @@ Tensor selectAndScatterOp(const Tensor& operand, const Tensor& source,
                           const Sizes& windowStrides, const Sizes& paddingLow,
                           Region& select, Region& scatter, Process* process,
                           Scope& scope, ShapedType resultType);
-Token sendOp(ArrayRef<Tensor> inputs, Token token, ChannelId channelId,
-             Process* process);
+reference::Token sendOp(ArrayRef<Tensor> inputs, reference::Token token,
+                        ChannelId channelId, Process* process);
 Tensor shiftLeftOp(const Tensor& lhs, const Tensor& rhs, ShapedType resultType);
 Tensor shiftRightArithmeticOp(const Tensor& lhs, const Tensor& rhs,
                               ShapedType resultType);
@@ -216,7 +219,7 @@ Tensor transposeOp(const Tensor& operand, const Axes& permutation,
 Tensor triangularSolveOp(const Tensor& A, const Tensor& b, bool leftSide,
                          bool lower, bool unitDiagonal, Transpose transposeA,
                          ShapedType resultType);
-class Tuple tupleOp(ArrayRef<InterpreterValue> val, TupleType resultType);
+reference::Tuple tupleOp(ArrayRef<InterpreterValue> val, TupleType resultType);
 SmallVector<InterpreterValue> whileOp(SmallVector<InterpreterValue> operand,
                                       Region& cond, Region& body,
                                       InterpreterFallback* fallback,
