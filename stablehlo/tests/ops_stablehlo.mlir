@@ -5544,6 +5544,68 @@ func.func @custom_call_future(%arg0: !stablehlo.future<tensor<2xf32>>) -> !stabl
 
 // -----
 
+// CHECK: func @while_op_with_future_type
+func.func @while_op_with_future_type(%arg0: tensor<i1>, %arg1: !stablehlo.future<tensor<2xf32>>) -> !stablehlo.future<tensor<2xf32>> {
+  %0:2 = stablehlo.while(%iterArg0 = %arg0, %iterArg1 = %arg1) : tensor<i1>, !stablehlo.future<tensor<2xf32>>
+    cond {
+      stablehlo.return %iterArg0 : tensor<i1>
+    } do {
+      stablehlo.return %iterArg0, %iterArg1 : tensor<i1>, !stablehlo.future<tensor<2xf32>>
+    }
+  func.return %0#1 : !stablehlo.future<tensor<2xf32>>
+}
+
+// -----
+
+// CHECK: func @tuple_op_with_future_type
+func.func @tuple_op_with_future_type(%arg0: tensor<2xf32>, %arg1: !stablehlo.future<tensor<2xf32>>) -> tuple<tensor<2xf32>, tuple<!stablehlo.future<tensor<2xf32>>>> {
+  %0 = "stablehlo.tuple"(%arg1) : (!stablehlo.future<tensor<2xf32>>) -> tuple<!stablehlo.future<tensor<2xf32>>>
+  %1 = "stablehlo.tuple"(%arg0, %0) : (tensor<2xf32>, tuple<!stablehlo.future<tensor<2xf32>>>) -> tuple<tensor<2xf32>, tuple<!stablehlo.future<tensor<2xf32>>>>
+  func.return %1 : tuple<tensor<2xf32>, tuple<!stablehlo.future<tensor<2xf32>>>>
+}
+
+// -----
+
+// CHECK: func @get_tuple_element_op_with_future_type
+func.func @get_tuple_element_op_with_future_type(%arg0: tuple<tensor<2xf32>, !stablehlo.future<tensor<2xf32>>>) -> !stablehlo.future<tensor<2xf32>> {
+  %0 = "stablehlo.get_tuple_element"(%arg0) {index = 1 : i32} : (tuple<tensor<2xf32>, !stablehlo.future<tensor<2xf32>>>) -> !stablehlo.future<tensor<2xf32>>
+  func.return %0 : !stablehlo.future<tensor<2xf32>>
+}
+
+// -----
+
+func.func @if_op_with_future_type(%pred: tensor<i1>, %arg0: !stablehlo.future<tensor<2xf32>>) -> !stablehlo.future<tensor<2xf32>> {
+  // expected-error-re@+1 {{result #0 must be variadic of {{.*}}, but got '!stablehlo.future<tensor<2xf32>>'}}
+  %0 = "stablehlo.if"(%pred) ({
+      "stablehlo.return"(%arg0) : (!stablehlo.future<tensor<2xf32>>) -> ()
+    }, {
+      "stablehlo.return"(%arg0) : (!stablehlo.future<tensor<2xf32>>) -> ()
+    }) : (tensor<i1>) -> !stablehlo.future<tensor<2xf32>>
+  func.return %0 : !stablehlo.future<tensor<2xf32>>
+}
+
+// -----
+
+func.func @case_op_with_future_type(%index: tensor<i32>, %arg0: !stablehlo.future<tensor<2xf32>>) -> !stablehlo.future<tensor<2xf32>> {
+  // expected-error-re@+1 {{result #0 must be variadic of {{.*}}, but got '!stablehlo.future<tensor<2xf32>>'}}
+  %0 = "stablehlo.case"(%index) ({
+      "stablehlo.return"(%arg0) : (!stablehlo.future<tensor<2xf32>>) -> ()
+    }) : (tensor<i32>) -> !stablehlo.future<tensor<2xf32>>
+  func.return %0 : !stablehlo.future<tensor<2xf32>>
+}
+
+// -----
+
+func.func @composite_op_with_future_type(%arg0: !stablehlo.future<tensor<2xf32>>) -> !stablehlo.future<tensor<2xf32>> {
+  // expected-error-re@+1 {{operand #0 must be variadic of {{.*}}, but got '!stablehlo.future<tensor<2xf32>>'}}
+  %0 = stablehlo.composite "stablehlo.identity" %arg0 {
+    decomposition = @identity
+  } : (!stablehlo.future<tensor<2xf32>>) -> !stablehlo.future<tensor<2xf32>>
+  func.return %0 : !stablehlo.future<tensor<2xf32>>
+}
+
+// -----
+
 // CHECK: func @custom_call_multiple_inputs_outputs_with_layout
 func.func @custom_call_multiple_inputs_outputs_with_layout(%x: tensor<2xf32>, %token: !stablehlo.token) -> tensor<f32> {
   %0:3 = "stablehlo.custom_call"(%x, %token) {
