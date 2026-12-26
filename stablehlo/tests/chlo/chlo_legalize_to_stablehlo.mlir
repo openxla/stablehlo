@@ -5388,6 +5388,28 @@ func.func @ragged_dot_mode_1(%lhs : tensor<2x11x5xf32>, %rhs : tensor<3x2x5x7xf3
 
 // -----
 
+// CHECK-LABEL:   func.func @ragged_dot_mode_1_zero_groups(
+// CHECK-SAME:      %[[ARG0:.*]]: tensor<4x4xf32>,
+// CHECK-SAME:      %[[ARG1:.*]]: tensor<0x4x4xf32>,
+// CHECK-SAME:      %[[ARG2:.*]]: tensor<0xi32>) -> tensor<4x4xf32> {
+// CHECK:           %[[CONSTANT_0:.*]] = stablehlo.constant dense<0.000000e+00> : tensor<4x4xf32>
+// CHECK:           return %[[CONSTANT_0]] : tensor<4x4xf32>
+// CHECK:         }
+func.func @ragged_dot_mode_1_zero_groups(%lhs : tensor<4x4xf32>, %rhs : tensor<0x4x4xf32>, %group_sizes : tensor<0xi32>) -> tensor<4x4xf32> {
+  %0 = "chlo.ragged_dot"(%lhs, %rhs, %group_sizes) {
+    ragged_dot_dimension_numbers = #chlo.ragged_dot<
+      lhs_contracting_dimensions = [1],
+      rhs_contracting_dimensions = [1],
+      lhs_ragged_dimensions = [0],
+      rhs_group_dimensions = [0]
+    >,
+    precision_config = [#chlo<precision DEFAULT>, #chlo<precision DEFAULT>]
+  } : (tensor<4x4xf32>, tensor<0x4x4xf32>, tensor<0xi32>) -> tensor<4x4xf32>
+  func.return %0 : tensor<4x4xf32>
+}
+
+// -----
+
 // CHECK-LABEL:   func.func @ragged_dot_mode_1_dynamic(
 // CHECK-SAME:      %[[ARG0:.*]]: tensor<2x11x5xf32>,
 // CHECK-SAME:      %[[ARG1:.*]]: tensor<3x2x5x?xf32>,
@@ -5493,6 +5515,25 @@ func.func @ragged_dot_mode_2(%lhs : tensor<2x3x5xf32>, %rhs : tensor<2x5x7xf32>,
     precision_config = [#chlo<precision DEFAULT>, #chlo<precision DEFAULT>]
   } : (tensor<2x3x5xf32>, tensor<2x5x7xf32>, tensor<2x4xi64>) -> tensor<4x2x3x7xf32>
   func.return %0 : tensor<4x2x3x7xf32>
+}
+
+// -----
+
+// CHECK-LABEL:   func.func @ragged_dot_mode_2_zero_groups(
+// CHECK:           %[[CONSTANT_0:.*]] = stablehlo.constant dense<0.000000e+00> : tensor<0x4x4xf32>
+// CHECK:           return %[[CONSTANT_0]] : tensor<0x4x4xf32>
+// CHECK:         }
+func.func @ragged_dot_mode_2_zero_groups(%lhs : tensor<4x4xf32>, %rhs : tensor<4x4xf32>, %group_sizes : tensor<0xi32>) -> tensor<0x4x4xf32> {
+  %0 = "chlo.ragged_dot"(%lhs, %rhs, %group_sizes) {
+    ragged_dot_dimension_numbers = #chlo.ragged_dot<
+      lhs_contracting_dimensions = [1],
+      rhs_contracting_dimensions = [0],
+      lhs_ragged_dimensions = [1],
+      rhs_group_dimensions = []
+    >,
+    precision_config = [#chlo<precision DEFAULT>, #chlo<precision DEFAULT>]
+  } : (tensor<4x4xf32>, tensor<4x4xf32>, tensor<0xi32>) -> tensor<0x4x4xf32>
+  func.return %0 : tensor<0x4x4xf32>
 }
 
 // -----

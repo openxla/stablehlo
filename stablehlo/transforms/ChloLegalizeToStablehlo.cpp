@@ -2348,6 +2348,11 @@ LogicalResult handleRaggedDotMode1(mlir::chlo::RaggedDotOp op,
   if (g == ShapedType::kDynamic) {
     return rewriter.notifyMatchFailure(op, "dynamic group count not supported");
   }
+  if (g == 0) {
+    rewriter.replaceOpWithNewOp<mlir::stablehlo::ConstantOp>(
+        op, rewriter.getZeroAttr(op.getResult().getType()));
+    return success();
+  }
 
   RankedTensorType groupSizesTy = cast<RankedTensorType>(groupSizes.getType());
   int64_t groupSizesRank = groupSizesTy.getRank();
@@ -2587,6 +2592,11 @@ LogicalResult handleRaggedDotMode2(mlir::chlo::RaggedDotOp op,
   int64_t g = groupSizesTy.getDimSize(groupSizesRank - 1);
   if (g == ShapedType::kDynamic) {
     return rewriter.notifyMatchFailure(op, "dynamic group count not supported");
+  }
+  if (g == 0) {
+    rewriter.replaceOpWithNewOp<mlir::stablehlo::ConstantOp>(
+        op, rewriter.getZeroAttr(op.getResult().getType()));
+    return success();
   }
 
   // Identify which contracting dimension is the ragged one.
