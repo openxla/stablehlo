@@ -82,9 +82,11 @@ add_mlir_library(ChloBuilder
   ChloBuilderIncGen
 
   LINK_LIBS PUBLIC
+  AttrTypeBuilderUtil
   ChloOps
   MlirBuilder
   MLIRIR
+  MLIRInferTypeOpInterface
   MLIRSupport  # LLVMSupport is automatically added in AddLLVM.cmake.
 )
 

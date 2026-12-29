@@ -136,11 +136,13 @@ cc_library(
     compatible_with = get_compatible_with_portable(),
     # copybara:uncomment includes = ["../../../.."],
     deps = [
+        ":attr_type_builder_util",
         ":chlo_builder_inc",
         ":mlir_builder",
         "//:chlo_ops",
         "@llvm-project//llvm:Support",
         "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:InferTypeOpInterface",
         "@llvm-project//mlir:Support",
     ],
 )
@@ -251,6 +253,7 @@ cc_test(
         ":func_builder",
         ":mlir_builder",
         ":stablehlo_builder",
+        "//:chlo_ops",
         "//:register",
         "//:stablehlo_broadcast_lowering",
         "@llvm-project//mlir:IR",

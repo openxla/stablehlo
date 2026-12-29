@@ -25,6 +25,7 @@ limitations under the License.
 #include "mlir/IR/Verifier.h"
 #include "mlir/Support/DebugStringHelper.h"
 #include "mlir/Support/LLVM.h"
+#include "stablehlo/dialect/ChloOps.h"
 #include "stablehlo/dialect/Register.h"
 #include "stablehlo/integrations/cpp/builder/AttrTypeBuilderUtil.h"
 #include "stablehlo/integrations/cpp/builder/ChloBuilder.h"
@@ -135,6 +136,110 @@ TEST(MlirBuilderTest, ConstantLikeBounded) {
   OwningOpRef<ModuleOp> module = mb->build();
   EXPECT_TRUE(succeeded(mlir::verify(*module)));
   EXPECT_EQ(expected, debugString(*module));
+}
+
+TEST(ChloBuilderTest, RaggedDotStaticAndPreferredType) {
+  ChloModuleBuilder mb;
+  {
+    MLIRContext& ctx = mb->getContext();
+    Location funcLoc = fileLineColLoc(ctx, "main.mlir", 1, 1);
+    func::FunctionBuilder fb(mb.get(), "main", funcLoc);
+    auto lhs =
+        func::Argument(fb, makeTensorType(ctx, {2, 8, 4}, ElementType::BF16));
+    auto rhs = func::Argument(
+        fb, makeTensorType(ctx, {3, 2, 4, 6}, ElementType::BF16));
+    auto groupSizes =
+        func::Argument(fb, makeTensorType(ctx, {3}, ElementType::I32));
+    auto dims = RaggedDotDimensionNumbersAttr::get(
+        &ctx, /*lhsBatchingDimensions=*/{0}, /*rhsBatchingDimensions=*/{1},
+        /*lhsContractingDimensions=*/{2}, /*rhsContractingDimensions=*/{2},
+        /*lhsRaggedDimensions=*/{1}, /*rhsGroupDimensions=*/{0});
+
+    auto outDefault = RaggedDot(lhs, rhs, groupSizes, dims);
+    auto outF32 = RaggedDot(lhs, rhs, groupSizes, dims, /*precisionConfig=*/{},
+                            ElementType::F32);
+    auto outF16 = RaggedDot(lhs, rhs, groupSizes, dims, /*precisionConfig=*/{},
+                            getElementType(ctx, ElementType::F16));
+    auto outEmptyType =
+        RaggedDot(lhs, rhs, groupSizes, dims, /*precisionConfig=*/{}, Type());
+
+    EXPECT_EQ(debugString(outDefault.getType()), "tensor<2x8x6xbf16>");
+    EXPECT_EQ(debugString(outF32.getType()), "tensor<2x8x6xf32>");
+    EXPECT_EQ(debugString(outF16.getType()), "tensor<2x8x6xf16>");
+    EXPECT_EQ(debugString(outEmptyType.getType()), "tensor<2x8x6xbf16>");
+    func::Return(fb, {outDefault, outF32, outF16, outEmptyType});
+  }
+
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_TRUE(succeeded(mlir::verify(*module)));
+}
+
+TEST(ChloBuilderTest, RaggedDotBoundedPropagation) {
+  ChloModuleBuilder mb;
+  {
+    MLIRContext& ctx = mb->getContext();
+    Location funcLoc = fileLineColLoc(ctx, "main.mlir", 1, 1);
+    func::FunctionBuilder fb(mb.get(), "main", funcLoc);
+    auto scalarI32 = makeTensorType(ctx, {}, ElementType::I32);
+    auto dimSize = func::Argument(fb, scalarI32);
+
+    // Mode 1: bounded non-contracting ragged dimension propagates.
+    auto lhs1 = stablehlo::SetDimensionSize(
+        func::Argument(fb, makeTensorType(ctx, {2, 8, 4}, ElementType::BF16)),
+        dimSize, 1);
+    auto rhs1 = func::Argument(
+        fb, makeTensorType(ctx, {3, 2, 4, 6}, ElementType::BF16));
+    auto gs1 = func::Argument(fb, makeTensorType(ctx, {3}, ElementType::I32));
+    auto dims1 =
+        RaggedDotDimensionNumbersAttr::get(&ctx, {0}, {1}, {2}, {2}, {1}, {0});
+    auto out1 = RaggedDot(lhs1, rhs1, gs1, dims1);
+    EXPECT_EQ(debugString(out1.getType()),
+              "tensor<2x?x6xbf16, #stablehlo.bounds<?, 8, ?>>");
+
+    // Mode 1: bounded contracting dimensions drop the bounds encoding.
+    auto lhs1c = stablehlo::SetDimensionSize(
+        func::Argument(fb, makeTensorType(ctx, {2, 8, 4}, ElementType::BF16)),
+        dimSize, 2);
+    auto rhs1c = stablehlo::SetDimensionSize(
+        func::Argument(fb,
+                       makeTensorType(ctx, {3, 2, 4, 6}, ElementType::BF16)),
+        dimSize, 2);
+    auto out1c = RaggedDot(lhs1c, rhs1c, gs1, dims1);
+    EXPECT_EQ(debugString(out1c.getType()), "tensor<2x8x6xbf16>");
+
+    // Mode 2: bounded group_sizes propagates to the leading group dimension.
+    auto lhs2 =
+        func::Argument(fb, makeTensorType(ctx, {8, 4}, ElementType::BF16));
+    auto rhs2 =
+        func::Argument(fb, makeTensorType(ctx, {4, 6}, ElementType::BF16));
+    auto gs2 = stablehlo::SetDimensionSize(
+        func::Argument(fb, makeTensorType(ctx, {3}, ElementType::I32)), dimSize,
+        0);
+    auto dims2 =
+        RaggedDotDimensionNumbersAttr::get(&ctx, {}, {}, {1}, {0}, {1}, {});
+    auto out2 = RaggedDot(lhs2, rhs2, gs2, dims2);
+    EXPECT_EQ(debugString(out2.getType()),
+              "tensor<?x8x6xbf16, #stablehlo.bounds<3, ?, ?>>");
+
+    // Mode 3: bounded batch dimensions pick the tighter bound.
+    auto lhs3 = stablehlo::SetDimensionSize(
+        func::Argument(fb, makeTensorType(ctx, {6, 8, 4}, ElementType::BF16)),
+        dimSize, 0);
+    auto rhs3 = stablehlo::SetDimensionSize(
+        func::Argument(fb, makeTensorType(ctx, {4, 4, 6}, ElementType::BF16)),
+        dimSize, 0);
+    auto gs3 = func::Argument(fb, makeTensorType(ctx, {2}, ElementType::I32));
+    auto dims3 =
+        RaggedDotDimensionNumbersAttr::get(&ctx, {0}, {0}, {2}, {1}, {0}, {});
+    auto out3 = RaggedDot(lhs3, rhs3, gs3, dims3);
+    EXPECT_EQ(debugString(out3.getType()),
+              "tensor<?x8x6xbf16, #stablehlo.bounds<4, ?, ?>>");
+
+    func::Return(fb, {out1, out1c, out2, out3});
+  }
+
+  OwningOpRef<ModuleOp> module = mb->build();
+  EXPECT_TRUE(succeeded(mlir::verify(*module)));
 }
 
 }  // namespace chlo

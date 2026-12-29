@@ -646,41 +646,6 @@ LogicalResult checkRaggedDotConstraints(
   return success();
 }
 
-SmallVector<int64_t> inferRaggedDotOutputDimensions(
-    RankedTensorType rankedLhsType, RankedTensorType rankedRhsType,
-    RankedTensorType rankedGroupSizesType,
-    ArrayRef<int64_t> lhsBatchingDimensions,
-    ArrayRef<int64_t> rhsBatchingDimensions,
-    ArrayRef<int64_t> lhsContractingDimensions,
-    ArrayRef<int64_t> rhsContractingDimensions,
-    ArrayRef<int64_t> lhsRaggedDimensions,
-    ArrayRef<int64_t> rhsGroupDimensions) {
-  // Must have already checked that there is exactly one lhs ragged dim.
-  const int64_t lhsRaggedDim = lhsRaggedDimensions[0];
-  // Must have already checked the shape of group_sizes.
-  const int64_t numGroups = rankedGroupSizesType.getShape().back();
-
-  SmallVector<int64_t> dimensions;
-  // Add the group dimension to the result shape in case of ragged contracting.
-  if (llvm::is_contained(lhsContractingDimensions, lhsRaggedDim)) {
-    dimensions.push_back(numGroups);
-  }
-  auto lhsShape = rankedLhsType.getShape();
-  auto rhsShape = rankedRhsType.getShape();
-  for (const int64_t lhsBatchingDim : lhsBatchingDimensions)
-    dimensions.push_back(lhsShape[lhsBatchingDim]);
-  for (int64_t i = 0; i < rankedLhsType.getRank(); i++)
-    if (!llvm::is_contained(lhsBatchingDimensions, i) &&
-        !llvm::is_contained(lhsContractingDimensions, i))
-      dimensions.push_back(lhsShape[i]);
-  for (int64_t i = 0; i < rankedRhsType.getRank(); i++)
-    if (!llvm::is_contained(rhsBatchingDimensions, i) &&
-        !llvm::is_contained(rhsContractingDimensions, i) &&
-        !llvm::is_contained(rhsGroupDimensions, i))
-      dimensions.push_back(rhsShape[i]);
-  return dimensions;
-}
-
 LogicalResult inferRaggedDotOp(
     std::optional<Location> location, Value lhs, Value rhs, Value groupSizes,
     ArrayRef<int64_t> lhsBatchingDimensions,
@@ -714,11 +679,73 @@ LogicalResult inferRaggedDotOp(
     return failure();
   }
 
-  // Infer the output dimensions of the ragged dot operation.
-  inferredReturnShapes.emplace_back(inferRaggedDotOutputDimensions(
-      rankedLhsType, rankedRhsType, rankedGroupSizesType, lhsBatchingDimensions,
-      rhsBatchingDimensions, lhsContractingDimensions, rhsContractingDimensions,
-      lhsRaggedDimensions, rhsGroupDimensions));
+  // Infer the output dimensions and bounds of the ragged dot operation.
+  ArrayRef<int64_t> lhsShape = rankedLhsType.getShape();
+  ArrayRef<int64_t> rhsShape = rankedRhsType.getShape();
+  ArrayRef<int64_t> groupSizesShape = rankedGroupSizesType.getShape();
+  ArrayRef<int64_t> lhsBounds =
+      hlo::encodingToBounds(rankedLhsType.getEncoding());
+  ArrayRef<int64_t> rhsBounds =
+      hlo::encodingToBounds(rankedRhsType.getEncoding());
+  ArrayRef<int64_t> groupSizesBounds =
+      hlo::encodingToBounds(rankedGroupSizesType.getEncoding());
+
+  SmallVector<int64_t> inferredDimensions;
+  SmallVector<int64_t> inferredBounds;
+  auto pushDimAndBound = [&](ArrayRef<int64_t> shape, ArrayRef<int64_t> bounds,
+                             int64_t dim) {
+    inferredDimensions.push_back(shape[dim]);
+    inferredBounds.push_back(bounds.empty() ? ShapedType::kDynamic
+                                            : bounds[dim]);
+  };
+
+  // Must have already checked that there is exactly one lhs ragged dim.
+  const int64_t lhsRaggedDim = lhsRaggedDimensions[0];
+  // Add the group dimension to the result shape in case of ragged contracting.
+  if (llvm::is_contained(lhsContractingDimensions, lhsRaggedDim)) {
+    pushDimAndBound(groupSizesShape, groupSizesBounds,
+                    rankedGroupSizesType.getRank() - 1);
+  }
+  for (size_t i = 0; i < lhsBatchingDimensions.size(); ++i) {
+    const int64_t lhsDim = lhsBatchingDimensions[i];
+    const int64_t rhsDim = rhsBatchingDimensions[i];
+    const int64_t lhsBound =
+        lhsBounds.empty() ? ShapedType::kDynamic : lhsBounds[lhsDim];
+    const int64_t rhsBound =
+        rhsBounds.empty() ? ShapedType::kDynamic : rhsBounds[rhsDim];
+    auto inferredDimAndBoundOrErr = hlo::inferMostSpecificDimAndBound(
+        location, i, lhsShape[lhsDim], rhsShape[rhsDim], lhsBound, rhsBound);
+    if (failed(inferredDimAndBoundOrErr)) {
+      return failure();
+    }
+    inferredDimensions.push_back(inferredDimAndBoundOrErr->first);
+    inferredBounds.push_back(inferredDimAndBoundOrErr->second);
+  }
+  for (int64_t i = 0; i < rankedLhsType.getRank(); ++i) {
+    if (!llvm::is_contained(lhsBatchingDimensions, i) &&
+        !llvm::is_contained(lhsContractingDimensions, i)) {
+      pushDimAndBound(lhsShape, lhsBounds, i);
+    }
+  }
+  for (int64_t i = 0; i < rankedRhsType.getRank(); ++i) {
+    if (!llvm::is_contained(rhsBatchingDimensions, i) &&
+        !llvm::is_contained(rhsContractingDimensions, i) &&
+        !llvm::is_contained(rhsGroupDimensions, i)) {
+      pushDimAndBound(rhsShape, rhsBounds, i);
+    }
+  }
+
+  Attribute outputEncoding;
+  for (RankedTensorType type :
+       {rankedLhsType, rankedRhsType, rankedGroupSizesType}) {
+    if (!hlo::encodingToBounds(type.getEncoding()).empty()) {
+      outputEncoding = type.getEncoding();
+      break;
+    }
+  }
+  Attribute boundsAttr = hlo::boundsToEncoding(outputEncoding, inferredBounds);
+  inferredReturnShapes.emplace_back(inferredDimensions, /*elementType=*/nullptr,
+                                    boundsAttr);
   return success();
 }
 

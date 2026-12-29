@@ -17,10 +17,14 @@ limitations under the License.
 #define STABLEHLO_BUILDER_CHLOBUILDER_H_
 
 #include <cstdint>
+#include <optional>
+#include <type_traits>
 
 #include "llvm/ADT/SmallVector.h"
 #include "mlir/IR/BuiltinAttributes.h"
+#include "mlir/IR/Types.h"
 #include "stablehlo/dialect/ChloOps.h"
+#include "stablehlo/integrations/cpp/builder/AttrTypeBuilderUtil.h"
 #include "stablehlo/integrations/cpp/builder/MlirBuilder.h"
 
 namespace mlir {
@@ -37,6 +41,35 @@ namespace chlo {
 /////////////////
 
 MlirOp ConstantLike(MlirOp input, DenseElementsAttr val);
+
+namespace detail {
+
+MlirOp RaggedDotWithPreferredType(
+    const MlirOp& lhs, const MlirOp& rhs, const MlirOp& groupSizes,
+    RaggedDotDimensionNumbersAttr raggedDotDimensionNumbers,
+    ArrayAttr precisionConfig, Type preferredElementType);
+
+}  // namespace detail
+
+// Better RaggedDot builders (mirroring stablehlo::DotGeneral).
+// RaggedDot does not support full type inference because the result element
+// type cannot be inferred from operands, however the result shape (including
+// dynamic dimension bounds) can be. Defaults to `lhs`'s element type when
+// `preferredElementType` is omitted.
+MlirOp RaggedDot(
+    const MlirOp& lhs, const MlirOp& rhs, const MlirOp& groupSizes,
+    RaggedDotDimensionNumbersAttr raggedDotDimensionNumbers,
+    ArrayAttr precisionConfig = {},
+    std::optional<ElementType> preferredElementType = std::nullopt);
+template <typename TypeT,
+          std::enable_if_t<std::is_base_of_v<Type, TypeT>, int> = 0>
+MlirOp RaggedDot(const MlirOp& lhs, const MlirOp& rhs, const MlirOp& groupSizes,
+                 RaggedDotDimensionNumbersAttr raggedDotDimensionNumbers,
+                 ArrayAttr precisionConfig, TypeT preferredElementType) {
+  return detail::RaggedDotWithPreferredType(
+      lhs, rhs, groupSizes, raggedDotDimensionNumbers, precisionConfig,
+      preferredElementType);
+}
 
 }  // namespace chlo
 }  // namespace mlir

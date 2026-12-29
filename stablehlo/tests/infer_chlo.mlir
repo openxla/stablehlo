@@ -277,3 +277,65 @@ func.func @broadcast_select_types_bounded(%arg0: tensor<i1>, %arg1: !bounded_typ
   %1 = "hlo_test_infer.get_return_types"(%0) : (!bounded_type) -> !bounded_type
   return %1: !bounded_type
 }
+
+// -----
+
+// CHECK-LABEL: @ragged_dot_mode_1_bounds
+func.func @ragged_dot_mode_1_bounds(
+    %lhs: tensor<2x?x4xf32, #stablehlo.bounds<?, 8, ?>>,
+    %rhs: tensor<3x2x4x?xf32, #stablehlo.bounds<?, ?, ?, 6>>,
+    %group_sizes: tensor<3xi32>) -> tensor<3xindex> {
+  %0 = "chlo.ragged_dot"(%lhs, %rhs, %group_sizes) <{
+    ragged_dot_dimension_numbers = #chlo.ragged_dot<
+      lhs_batching_dimensions = [0],
+      rhs_batching_dimensions = [1],
+      lhs_contracting_dimensions = [2],
+      rhs_contracting_dimensions = [2],
+      lhs_ragged_dimensions = [1],
+      rhs_group_dimensions = [0]
+    >
+  }> : (tensor<2x?x4xf32, #stablehlo.bounds<?, 8, ?>>, tensor<3x2x4x?xf32, #stablehlo.bounds<?, ?, ?, 6>>, tensor<3xi32>) -> tensor<2x?x?xf32, #stablehlo.bounds<?, 8, 6>>
+  // CHECK: types0 = tensor<2x?x?xindex, #stablehlo.bounds<?, 8, 6>>
+  %1 = "hlo_test_infer.get_return_type_components"(%0) : (tensor<2x?x?xf32, #stablehlo.bounds<?, 8, 6>>) -> tensor<3xindex>
+  return %1 : tensor<3xindex>
+}
+
+// -----
+
+// CHECK-LABEL: @ragged_dot_mode_2_bounds
+func.func @ragged_dot_mode_2_bounds(
+    %lhs: tensor<8x?xf32, #stablehlo.bounds<?, 4>>,
+    %rhs: tensor<?x6xf32, #stablehlo.bounds<4, ?>>,
+    %group_sizes: tensor<?xi32, #stablehlo.bounds<3>>) -> tensor<3xindex> {
+  %0 = "chlo.ragged_dot"(%lhs, %rhs, %group_sizes) <{
+    ragged_dot_dimension_numbers = #chlo.ragged_dot<
+      lhs_contracting_dimensions = [1],
+      rhs_contracting_dimensions = [0],
+      lhs_ragged_dimensions = [1]
+    >
+  }> : (tensor<8x?xf32, #stablehlo.bounds<?, 4>>, tensor<?x6xf32, #stablehlo.bounds<4, ?>>, tensor<?xi32, #stablehlo.bounds<3>>) -> tensor<?x8x6xf32, #stablehlo.bounds<3, ?, ?>>
+  // CHECK: types0 = tensor<?x8x6xindex, #stablehlo.bounds<3, ?, ?>>
+  %1 = "hlo_test_infer.get_return_type_components"(%0) : (tensor<?x8x6xf32, #stablehlo.bounds<3, ?, ?>>) -> tensor<3xindex>
+  return %1 : tensor<3xindex>
+}
+
+// -----
+
+// CHECK-LABEL: @ragged_dot_mode_3_bounds
+func.func @ragged_dot_mode_3_bounds(
+    %lhs: tensor<?x8x4xf32, #stablehlo.bounds<6, ?, ?>>,
+    %rhs: tensor<?x4x6xf32, #stablehlo.bounds<4, ?, ?>>,
+    %group_sizes: tensor<2xi32>) -> tensor<3xindex> {
+  %0 = "chlo.ragged_dot"(%lhs, %rhs, %group_sizes) <{
+    ragged_dot_dimension_numbers = #chlo.ragged_dot<
+      lhs_batching_dimensions = [0],
+      rhs_batching_dimensions = [0],
+      lhs_contracting_dimensions = [2],
+      rhs_contracting_dimensions = [1],
+      lhs_ragged_dimensions = [0]
+    >
+  }> : (tensor<?x8x4xf32, #stablehlo.bounds<6, ?, ?>>, tensor<?x4x6xf32, #stablehlo.bounds<4, ?, ?>>, tensor<2xi32>) -> tensor<?x8x6xf32, #stablehlo.bounds<4, ?, ?>>
+  // CHECK: types0 = tensor<?x8x6xindex, #stablehlo.bounds<4, ?, ?>>
+  %1 = "hlo_test_infer.get_return_type_components"(%0) : (tensor<?x8x6xf32, #stablehlo.bounds<4, ?, ?>>) -> tensor<3xindex>
+  return %1 : tensor<3xindex>
+}
