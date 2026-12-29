@@ -61,6 +61,18 @@ func.func @reverse_fold_splat_cst() -> tensor<3x2xi32> {
 ////////
 // AddOp
 
+// CHECK-LABEL: @add_fold_boolean
+func.func @add_fold_boolean() -> tensor<4xi1> {
+  // CHECK: %[[SUM:.*]] = stablehlo.constant dense<[false, true, true, true]> : tensor<4xi1>
+  // CHECK-NEXT: return %[[SUM]]
+  %lhs = stablehlo.constant dense<[false, false, true, true]> : tensor<4xi1>
+  %rhs = stablehlo.constant dense<[false, true, false, true]> : tensor<4xi1>
+  %sum = stablehlo.add %lhs, %rhs : tensor<4xi1>
+  return %sum : tensor<4xi1>
+}
+
+// -----
+
 // CHECK-LABEL: @add_fold_cst
 func.func @add_fold_cst() -> (tensor<i32>, tensor<f32>) {
   %cst = stablehlo.constant dense<1> : tensor<i32>

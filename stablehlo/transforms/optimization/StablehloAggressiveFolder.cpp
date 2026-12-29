@@ -678,6 +678,15 @@ struct ShapeOpRewritePattern : public FoldOpRewritePattern<OpType> {
   }
 };
 
+struct FoldLogicalOr {
+  APInt operator()(APInt lhs, APInt rhs) const {
+    return APInt(lhs.getBitWidth(), !lhs.isZero() || !rhs.isZero());
+  }
+  std::optional<APFloat> operator()(APFloat lhs, APFloat rhs) const {
+    return std::nullopt;
+  }
+};
+
 struct FoldAddOpPattern final
     : public ShapeOpRewritePattern<mlir::stablehlo::AddOp> {
   using ShapeOpRewritePattern::ShapeOpRewritePattern;
@@ -687,7 +696,10 @@ struct FoldAddOpPattern final
     if (failed(validateShapeFoldDtype(rewriter, op, op.getType())))
       return failure();
 
-    auto res = foldBinaryOpIntOrFloat(rewriter, op, std::plus<>{});
+    // StableHLO boolean addition is logical OR, not one-bit modular addition.
+    auto res = op.getType().getElementType().isSignlessInteger(1)
+                   ? foldBinaryOpIntOrFloat(rewriter, op, FoldLogicalOr{})
+                   : foldBinaryOpIntOrFloat(rewriter, op, std::plus<>{});
     if (failed(res)) return failure();
     rewriter.replaceOpWithNewOp<mlir::stablehlo::ConstantOp>(op, res.value());
     return success();
@@ -1371,15 +1383,6 @@ struct FoldOrOpPattern : public ShapeOpRewritePattern<OrOp> {
                                                              result.value());
     return success();
   }
-
-  struct FoldLogicalOr {
-    APInt operator()(APInt lhs, APInt rhs) const {
-      return APInt(lhs.getBitWidth(), !lhs.isZero() || !rhs.isZero());
-    }
-    std::optional<APFloat> operator()(APFloat lhs, APFloat rhs) const {
-      return std::nullopt;
-    }
-  };
 
   struct FoldBitwiseOr {
     APInt operator()(APInt lhs, APInt rhs) const { return lhs | rhs; }
