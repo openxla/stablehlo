@@ -38,6 +38,9 @@ MLIR <img align="center" src="https://img.shields.io/github/stars/EnzymeAD/React
   - [gopjrt](https://github.com/gomlx/gopjrt) raw XlaBuilder+PJRT wrapper for Go:
     tested on CPU, GPU and TPU.
     <img align="center" src="https://img.shields.io/github/stars/gomlx/gopjrt?style=social">
+- [Ryft](https://github.com/eaplatanios/ryft) is an ML framework for the Rust
+  Language that is heavily inspired by JAX.
+  <img align="center" src="https://img.shields.io/github/stars/eaplatanios/ryft?style=social">
 
 ## PJRT Plugins
 
