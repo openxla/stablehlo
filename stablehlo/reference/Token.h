@@ -22,6 +22,7 @@ limitations under the License.
 
 namespace mlir {
 namespace stablehlo {
+namespace reference {
 
 /// Class to model a Token.
 class Token {
@@ -48,6 +49,7 @@ inline raw_ostream& operator<<(raw_ostream& os, Token Token) {
   return os;
 }
 
+}  // namespace reference
 }  // namespace stablehlo
 }  // namespace mlir
 

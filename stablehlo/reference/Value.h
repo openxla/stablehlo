@@ -27,6 +27,8 @@ namespace stablehlo {
 
 class InterpreterValue;
 
+namespace reference {
+
 class Tuple {
  public:
   /// \name Constructors
@@ -51,24 +53,26 @@ class Tuple {
   SmallVector<std::shared_ptr<InterpreterValue>> values_;
 };
 
+}  // namespace reference
+
 class InterpreterValue {
  public:
   /// \name Constructors
   /// @{
   InterpreterValue() = default;
   InterpreterValue(const Tensor& tensor);
-  InterpreterValue(const Token& token);
-  InterpreterValue(const class Tuple& tuple);
+  InterpreterValue(const reference::Token& token);
+  InterpreterValue(const reference::Tuple& tuple);
   /// @}
 
   /// Getter method for Tensor object.
   Tensor getTensor() const;
 
   /// Getter method for Token object.
-  Token getToken() const;
+  reference::Token getToken() const;
 
   /// Getter method for Tuple object.
-  class Tuple getTuple() const;
+  reference::Tuple getTuple() const;
 
   /// Getter method for type_;
   Type getType() const;
@@ -89,7 +93,7 @@ class InterpreterValue {
   void dump() const;
 
  private:
-  std::variant<Tensor, Token, class Tuple> value_;
+  std::variant<Tensor, reference::Token, reference::Tuple> value_;
 };
 
 }  // namespace stablehlo

@@ -33,6 +33,8 @@ limitations under the License.
 namespace mlir {
 namespace stablehlo {
 
+namespace reference {
+
 //===----------------------------------------------------------------------===//
 // Tuple.
 //===----------------------------------------------------------------------===//
@@ -59,13 +61,17 @@ void Tuple::print(raw_ostream& os) const {
 
 void Tuple::dump() const { print(llvm::errs()); }
 
+}  // namespace reference
+
 //===----------------------------------------------------------------------===//
 // InterpreterValue.
 //===----------------------------------------------------------------------===//
 
 InterpreterValue::InterpreterValue(const Tensor& tensor) : value_(tensor) {}
-InterpreterValue::InterpreterValue(const Token& token) : value_(token) {}
-InterpreterValue::InterpreterValue(const Tuple& tuple) : value_(tuple) {}
+InterpreterValue::InterpreterValue(const reference::Token& token)
+    : value_(token) {}
+InterpreterValue::InterpreterValue(const reference::Tuple& tuple)
+    : value_(tuple) {}
 
 Tensor InterpreterValue::getTensor() const {
   if (!isTensor())
@@ -74,18 +80,18 @@ Tensor InterpreterValue::getTensor() const {
   return std::get<Tensor>(value_);
 }
 
-Token InterpreterValue::getToken() const {
+reference::Token InterpreterValue::getToken() const {
   if (!isToken())
     report_fatal_error(invalidArgument("InterpreterValue is not a Token."));
 
-  return std::get<Token>(value_);
+  return std::get<reference::Token>(value_);
 }
 
-Tuple InterpreterValue::getTuple() const {
+reference::Tuple InterpreterValue::getTuple() const {
   if (!isTuple())
     report_fatal_error(invalidArgument("InterpreterValue is not a Tuple."));
 
-  return std::get<Tuple>(value_);
+  return std::get<reference::Tuple>(value_);
 }
 
 Type InterpreterValue::getType() const {
@@ -101,11 +107,11 @@ bool InterpreterValue::isTensor() const {
 }
 
 bool InterpreterValue::isToken() const {
-  return std::holds_alternative<Token>(value_);
+  return std::holds_alternative<reference::Token>(value_);
 }
 
 bool InterpreterValue::isTuple() const {
-  return std::holds_alternative<Tuple>(value_);
+  return std::holds_alternative<reference::Tuple>(value_);
 }
 
 void InterpreterValue::print(raw_ostream& os) const {

@@ -22,6 +22,7 @@ limitations under the License.
 
 namespace mlir {
 namespace stablehlo {
+namespace reference {
 
 Token::Token(MLIRContext* context) : type_(TokenType::get(context)) {}
 
@@ -31,5 +32,6 @@ void Token::print(raw_ostream& os) const { getType().print(os); }
 
 void Token::dump() const { print(llvm::errs()); }
 
+}  // namespace reference
 }  // namespace stablehlo
 }  // namespace mlir

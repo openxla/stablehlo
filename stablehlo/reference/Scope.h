@@ -47,11 +47,11 @@ class Scope {
 
   /// Add the mapping from SSA value (`ssaValue`), defined in a region, to its
   /// evaluated runtime value (`runtimeValue`).
-  void add(Value ssaValue, Token runtimeValue);
+  void add(Value ssaValue, reference::Token runtimeValue);
 
   /// Add the mapping from SSA value (`ssaValue`), defined in a region, to its
   /// evaluated runtime value (`runtimeValue`).
-  void add(Value ssaValue, class Tuple runtimeValue);
+  void add(Value ssaValue, reference::Tuple runtimeValue);
 
   /// Add the mapping from SSA values (`ssaValues`), defined in a region, to its
   /// evaluated runtime values (`runtimeValues`).
@@ -63,7 +63,7 @@ class Scope {
 
   /// Add the mapping from SSA values (`ssaValues`), defined in a region, to its
   /// evaluated runtime values (`runtimeValues`).
-  void add(ValueRange ssaValues, ArrayRef<Token> runtimeValues);
+  void add(ValueRange ssaValues, ArrayRef<reference::Token> runtimeValues);
 
   /// Find the runtime value mapped to SSA value `ssaValue`. The search starts
   /// with the current scope and then recursively continues over to the scope
@@ -84,15 +84,15 @@ class Scope {
   /// Find the runtime value mapped to SSA value `ssaValue`. The search starts
   /// with the current scope and then recursively continues over to the scope
   /// defined by `parent_`.
-  Token findToken(Value ssaValue) const;
+  reference::Token findToken(Value ssaValue) const;
 
   /// Find the runtime values mapped to SSA values `ssaValues`.
-  SmallVector<Token> findTokens(ValueRange ssaValues) const;
+  SmallVector<reference::Token> findTokens(ValueRange ssaValues) const;
 
   /// Find the runtime value mapped to SSA value `ssaValue`. The search starts
   /// with the current scope and then recursively continues over to the scope
   /// defined by `parent_`.
-  class Tuple findTuple(Value ssaValue) const;
+  reference::Tuple findTuple(Value ssaValue) const;
 
  private:
   /// Internal store for mapping from SSA values to runtime `InterpreterValue`

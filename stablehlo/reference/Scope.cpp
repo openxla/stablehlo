@@ -50,11 +50,11 @@ void Scope::add(Value ssaValue, Tensor runtimeValue) {
   add(ssaValue, InterpreterValue(runtimeValue));
 }
 
-void Scope::add(Value ssaValue, Token runtimeValue) {
+void Scope::add(Value ssaValue, reference::Token runtimeValue) {
   add(ssaValue, InterpreterValue(runtimeValue));
 }
 
-void Scope::add(Value ssaValue, Tuple runtimeValue) {
+void Scope::add(Value ssaValue, reference::Tuple runtimeValue) {
   add(ssaValue, InterpreterValue(runtimeValue));
 }
 
@@ -71,7 +71,8 @@ void Scope::add(ValueRange ssaValues, ArrayRef<Tensor> runtimeValues) {
     add(ssaValue, runtimeValue);
 }
 
-void Scope::add(ValueRange ssaValues, ArrayRef<Token> runtimeValues) {
+void Scope::add(ValueRange ssaValues,
+                ArrayRef<reference::Token> runtimeValues) {
   assert(ssaValues.size() == runtimeValues.size());
   for (auto [ssaValue, runtimeValue] : llvm::zip(ssaValues, runtimeValues))
     add(ssaValue, runtimeValue);
@@ -103,16 +104,16 @@ SmallVector<Tensor> Scope::findTensors(ValueRange ssaValues) const {
       ssaValues, [&](Value value) { return find(value).getTensor(); });
 }
 
-Token Scope::findToken(Value ssaValue) const {
+reference::Token Scope::findToken(Value ssaValue) const {
   return find(ssaValue).getToken();
 }
 
-SmallVector<Token> Scope::findTokens(ValueRange ssaValues) const {
+SmallVector<reference::Token> Scope::findTokens(ValueRange ssaValues) const {
   return llvm::map_to_vector(
       ssaValues, [&](Value value) { return find(value).getToken(); });
 }
 
-Tuple Scope::findTuple(Value ssaValue) const {
+reference::Tuple Scope::findTuple(Value ssaValue) const {
   return find(ssaValue).getTuple();
 }
 
