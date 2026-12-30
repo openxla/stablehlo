@@ -1114,16 +1114,8 @@ TensorV1Attr VhloBytecodeInterface::readTensorV1Attr(
     return TensorV1Attr();
   }
 
-  struct VhloToBuiltinPrintConverter : VhloTypeConverter {
-    VhloToBuiltinPrintConverter() : VhloTypeConverter() {
-      addVhloToBuiltinConversions();
-    }
-    Attribute convertEncoding(Attribute attr) const override { return attr; }
-  };
-
-  VhloToBuiltinPrintConverter conv;
-  auto builtinType =
-      dyn_cast_or_null<RankedTensorType>(conv.convertType(vhloTensorType));
+  auto builtinType = dyn_cast_or_null<RankedTensorType>(
+      convertVhloToBuiltinType(vhloTensorType));
   if (!builtinType || !builtinType.hasStaticShape() ||
       !isa<DenseElementType>(builtinType.getElementType())) {
     reader.emitError("unsupported tensor type in TensorV1Attr");
