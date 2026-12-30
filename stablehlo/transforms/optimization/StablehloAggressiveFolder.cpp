@@ -696,7 +696,7 @@ struct FoldAddOpPattern final
     if (failed(validateShapeFoldDtype(rewriter, op, op.getType())))
       return failure();
 
-    // StableHLO boolean addition is logical OR, not one-bit modular addition.
+    // StableHLO boolean addition is logical OR.
     auto res = op.getType().getElementType().isSignlessInteger(1)
                    ? foldBinaryOpIntOrFloat(rewriter, op, FoldLogicalOr{})
                    : foldBinaryOpIntOrFloat(rewriter, op, std::plus<>{});
