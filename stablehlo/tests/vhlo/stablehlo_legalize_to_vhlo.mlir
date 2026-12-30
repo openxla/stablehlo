@@ -3535,16 +3535,6 @@ func.func @op_while_future(%arg0: tensor<i1>, %arg1: tensor<4x4xf32>) -> tensor<
   func.return %2 : tensor<4x4xf32>
 }
 
-// CHECK-LABEL: "op_tuple_future"
-// CHECK-NEXT: (%[[ARG0:.*]]: {{.*}})
-func.func @op_tuple_future(%arg0: !stablehlo.future<tensor<f32>>) -> !stablehlo.future<tensor<f32>> {
-  // CHECK: %[[TUPLE:.*]] = "vhlo.tuple_v1"(%[[ARG0]]) : (!vhlo.future_v1<!vhlo.tensor_v1<!vhlo.f32_v1>>) -> !vhlo.tuple_v1<!vhlo.future_v1<!vhlo.tensor_v1<!vhlo.f32_v1>>>
-  // CHECK: "vhlo.get_tuple_element_v1"(%[[TUPLE]]) <{index = #vhlo.integer_v1<0 : i32>}> : (!vhlo.tuple_v1<!vhlo.future_v1<!vhlo.tensor_v1<!vhlo.f32_v1>>>) -> !vhlo.future_v1<!vhlo.tensor_v1<!vhlo.f32_v1>>
-  %0 = "stablehlo.tuple"(%arg0) : (!stablehlo.future<tensor<f32>>) -> tuple<!stablehlo.future<tensor<f32>>>
-  %1 = "stablehlo.get_tuple_element"(%0) {index = 0 : i32} : (tuple<!stablehlo.future<tensor<f32>>>) -> !stablehlo.future<tensor<f32>>
-  func.return %1 : !stablehlo.future<tensor<f32>>
-}
-
 // CHECK-LABEL: "complex_roundtrip_operand_result_f16"
 // CHECK: "vhlo.convert_v1"(%[[ARG0:.*]]) : (!vhlo.tensor_v1<4x!vhlo.f16_v1>) -> !vhlo.tensor_v1<4x!vhlo.complex_v1<!vhlo.f16_v1>>
 func.func @complex_roundtrip_operand_result_f16(%arg0: tensor<4xf16>) -> tensor<4xcomplex<f16>> {

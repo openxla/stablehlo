@@ -5557,23 +5557,6 @@ func.func @while_op_with_future_type(%arg0: tensor<i1>, %arg1: !stablehlo.future
 
 // -----
 
-// CHECK: func @tuple_op_with_future_type
-func.func @tuple_op_with_future_type(%arg0: tensor<2xf32>, %arg1: !stablehlo.future<tensor<2xf32>>) -> tuple<tensor<2xf32>, tuple<!stablehlo.future<tensor<2xf32>>>> {
-  %0 = "stablehlo.tuple"(%arg1) : (!stablehlo.future<tensor<2xf32>>) -> tuple<!stablehlo.future<tensor<2xf32>>>
-  %1 = "stablehlo.tuple"(%arg0, %0) : (tensor<2xf32>, tuple<!stablehlo.future<tensor<2xf32>>>) -> tuple<tensor<2xf32>, tuple<!stablehlo.future<tensor<2xf32>>>>
-  func.return %1 : tuple<tensor<2xf32>, tuple<!stablehlo.future<tensor<2xf32>>>>
-}
-
-// -----
-
-// CHECK: func @get_tuple_element_op_with_future_type
-func.func @get_tuple_element_op_with_future_type(%arg0: tuple<tensor<2xf32>, !stablehlo.future<tensor<2xf32>>>) -> !stablehlo.future<tensor<2xf32>> {
-  %0 = "stablehlo.get_tuple_element"(%arg0) {index = 1 : i32} : (tuple<tensor<2xf32>, !stablehlo.future<tensor<2xf32>>>) -> !stablehlo.future<tensor<2xf32>>
-  func.return %0 : !stablehlo.future<tensor<2xf32>>
-}
-
-// -----
-
 func.func @if_op_with_future_type(%pred: tensor<i1>, %arg0: !stablehlo.future<tensor<2xf32>>) -> !stablehlo.future<tensor<2xf32>> {
   // expected-error-re@+1 {{result #0 must be variadic of {{.*}}, but got '!stablehlo.future<tensor<2xf32>>'}}
   %0 = "stablehlo.if"(%pred) ({
