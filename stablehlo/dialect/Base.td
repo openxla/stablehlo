@@ -222,8 +222,6 @@ def HLO_TensorOrPerAxisQuantizedTensorOrTokenOrTuple : AnyTypeOf<[HLO_Tensor, HL
 
 def HLO_TensorOrPerAxisQuantizedTensorOrTokenOrTupleOrBuffer : AnyTypeOf<[HLO_TensorOrPerAxisQuantizedTensorOrTokenOrTuple, HLO_Buffer]>;
 
-def HLO_TensorOrPerAxisQuantizedTensorOrTokenOrTupleOrBufferOrFuture : AnyTypeOf<[HLO_TensorOrPerAxisQuantizedTensorOrTokenOrTupleOrBuffer, HLO_Future]>;
-
 def HLO_DimensionValue : AnyTypeOf<[Index, HLO_Int]>;
 
 // Dynamic representation of a shape vector as a tensor.
