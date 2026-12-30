@@ -1092,7 +1092,8 @@ def VHLO_ReshapeOpV1 : VHLO_Op<"reshape_v1", "0.9.0", "current"> {
 // TODO(#425): ReturnOp is not part of the StableHLO spec.
 // We're planning to look into it as part of the work on speccing
 // Module/Func/Call/Return ops in StableHLO.
-def VHLO_ReturnOpV1 : VHLO_Op<"return_v1", "0.9.0", "current", [Terminator]> {
+def VHLO_ReturnOpV1 : VHLO_Op<"return_v1", "0.9.0", "current",
+    [Terminator, DeclareOpInterfaceMethods<VHLO_VersionedOpConstraintInterface>]> {
   let arguments = (ins Variadic<VHLO_AnyType>:$results);
 }
 
@@ -1396,7 +1397,8 @@ def VHLO_UniformQuantizeOpV1 : VHLO_Op<"uniform_quantize_v1", "0.9.0", "current"
   let results = (outs VHLO_AnyType:$result);
 }
 
-def VHLO_WhileOpV1 : VHLO_Op<"while_v1", "0.9.0", "current"> {
+def VHLO_WhileOpV1 : VHLO_Op<"while_v1", "0.9.0", "current",
+    [DeclareOpInterfaceMethods<VHLO_VersionedOpConstraintInterface>]> {
   let arguments = (ins Variadic<VHLO_AnyType>:$operand);
   let regions = (region VHLO_AnyRegion:$cond, VHLO_AnyRegion:$body);
   let results = (outs Variadic<VHLO_AnyType>:$results);
