@@ -3421,6 +3421,18 @@ struct ChloLegalizeToStablehloPass final
   }
 
   void runOnOperation() override {
+    auto* chloDialect = getContext().getLoadedDialect<chlo::ChloDialect>();
+    if (!chloDialect) return;
+    bool hasChloOp = false;
+    getOperation().walk([&](Operation* op) {
+      if (op->getDialect() == chloDialect) {
+        hasChloOp = true;
+        return WalkResult::interrupt();
+      }
+      return WalkResult::advance();
+    });
+    if (!hasChloOp) return;
+
     if (failed(applyPartialConversion(getOperation(), *target, patterns))) {
       return signalPassFailure();
     }

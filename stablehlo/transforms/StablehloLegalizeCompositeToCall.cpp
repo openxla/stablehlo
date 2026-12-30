@@ -14,12 +14,15 @@ limitations under the License.
 ==============================================================================*/
 
 #include <cassert>
+#include <memory>
 #include <utility>
 
+#include "llvm/ADT/StringSet.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/Pass.h"
+#include "mlir/Rewrite/FrozenRewritePatternSet.h"
 #include "mlir/Support/LLVM.h"
 #include "mlir/Support/LogicalResult.h"
 #include "mlir/Transforms/DialectConversion.h"
@@ -57,30 +60,40 @@ struct StablehloLegalizeCompositeToCallPass
   using StablehloLegalizeCompositeToCallPassBase::
       StablehloLegalizeCompositeToCallPassBase;
 
-  void runOnOperation() override {
-    MLIRContext* context = &getContext();
+  LogicalResult initialize(MLIRContext* context) override {
+    auto excludedNames = std::make_shared<llvm::StringSet<>>();
+    for (const auto& name : exceptListOption) excludedNames->insert(name);
 
-    DenseSet<StringRef> excludedNames(exceptListOption.begin(),
-                                      exceptListOption.end());
-
-    ConversionTarget target(getContext());
-    target.addLegalDialect<stablehlo::StablehloDialect>();
-    target.addLegalDialect<func::FuncDialect>();
-    target.addDynamicallyLegalOp<stablehlo::CompositeOp>(
-        [&](stablehlo::CompositeOp op) {
-          return excludedNames.contains(op.getName());
+    target = std::make_shared<ConversionTarget>(*context);
+    target->addLegalDialect<stablehlo::StablehloDialect>();
+    target->addLegalDialect<func::FuncDialect>();
+    target->addDynamicallyLegalOp<stablehlo::CompositeOp>(
+        [excludedNames](stablehlo::CompositeOp op) {
+          return excludedNames->contains(op.getName());
         });
 
-    RewritePatternSet patterns(context);
-    patterns.add<ReplaceCompositeWithCall>(context);
+    RewritePatternSet patterns_(context);
+    patterns_.add<ReplaceCompositeWithCall>(context);
+    patterns = std::move(patterns_);
+    return success();
+  }
 
-    if (failed(applyPartialConversion(getOperation(), target,
-                                      std::move(patterns)))) {
+  void runOnOperation() override {
+    bool hasComposite = false;
+    getOperation().walk([&](stablehlo::CompositeOp) {
+      hasComposite = true;
+      return WalkResult::interrupt();
+    });
+    if (!hasComposite) return;
+
+    if (failed(applyPartialConversion(getOperation(), *target, patterns))) {
       signalPassFailure();
     }
   }
 
  private:
+  std::shared_ptr<ConversionTarget> target;
+  FrozenRewritePatternSet patterns;
 };
 }  // namespace
 

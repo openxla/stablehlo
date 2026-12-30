@@ -22,6 +22,7 @@ limitations under the License.
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -280,8 +281,7 @@ class RefinementKey {
         callOp, leadingTokenOperands, globalConstants.size());
 
     FlatSymbolRefAttr calleeName = callOp.getCalleeAttr();
-    const SymbolTable symbolTable(callOp->getParentOfType<ModuleOp>());
-    auto callee = symbolTable.lookupNearestSymbolFrom<func::FuncOp>(
+    auto callee = SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(
         callOp, calleeName.getAttr());
     if (!callee) return callOp.emitOpError() << "cannot resolve function call";
     return RefinementKey(callee, leadingTokenOperands, globalConstants,
@@ -517,9 +517,21 @@ class RefineShapeState {
     return functionEffects.isMemoryEffectFree(func);
   }
 
+  const FrozenRewritePatternSet& getOrBuildPatterns(
+      MLIRContext* context,
+      llvm::function_ref<void(RewritePatternSet&)> populateFn) {
+    if (!cachedPatterns.has_value()) {
+      RewritePatternSet patterns(context);
+      populateFn(patterns);
+      cachedPatterns.emplace(std::move(patterns));
+    }
+    return *cachedPatterns;
+  }
+
  private:
   FunctionEffectAnalysis functionEffects;
   std::optional<AdditionalShapeRefinementPatternsFn> additionalPatternsFn;
+  std::optional<FrozenRewritePatternSet> cachedPatterns;
 
   // Maps refined functions to the refinement context: the values of dimension
   // arguments and the types of non-global-constant arguments. A function is
@@ -1184,7 +1196,6 @@ struct UpdateRegionTypePattern : public OpRewritePattern<ReturnOp> {
 LogicalResult applyShapeRefinementPatterns(func::FuncOp func,
                                            RefineShapeState& state) {
   MLIRContext* context = func.getContext();
-  RewritePatternSet patterns(func->getContext());
   GreedyRewriteConfig config;
 
   // The algorithm behind this pass consists of a single traversal of the
@@ -1199,25 +1210,29 @@ LogicalResult applyShapeRefinementPatterns(func::FuncOp func,
       .setMaxNumRewrites(GreedyRewriteConfig::kNoLimit)
       .setStrictness(GreedyRewriteStrictness::AnyOp);
 
-  populateStablehloRefineShapesPatterns(context, &patterns);
-  patterns.add<RefineCallOpPattern>(context, state);
+  const FrozenRewritePatternSet& patterns =
+      state.getOrBuildPatterns(context, [&](RewritePatternSet& patterns) {
+        populateStablehloRefineShapesPatterns(context, &patterns);
+        patterns.add<RefineCallOpPattern>(context, state);
 
-  // Populate additional patterns for StableHLO extensions.
-  state.addAdditionalPatterns(patterns);
+        // Populate additional patterns for StableHLO extensions.
+        state.addAdditionalPatterns(patterns);
 
-  // No float folding and fold as much as possible. Shape refinement will fail
-  // if int shape computations are unable to be folded.
-  StablehloAggressiveFolderPassOptions folderOptions;
-  folderOptions.optimizeFloat = false;
-  folderOptions.foldOpElementLimit = std::numeric_limits<int64_t>::max();
+        // No float folding and fold as much as possible. Shape refinement will
+        // fail if int shape computations are unable to be folded.
+        StablehloAggressiveFolderPassOptions folderOptions;
+        folderOptions.optimizeFloat = false;
+        folderOptions.foldOpElementLimit = std::numeric_limits<int64_t>::max();
 
-  // The folding patterns implement partial evaluation of shape computations
-  // which is a critical part of implementing type refinement for ops like
-  // dynamic_broadcast_in_dim, dynamic_iota and dynamic_reshape whose shape
-  // depends on the value of their shape operands.
-  populateStablehloShapeFolderPatterns(context, &patterns, folderOptions);
+        // The folding patterns implement partial evaluation of shape
+        // computations which is a critical part of implementing type refinement
+        // for ops like dynamic_broadcast_in_dim, dynamic_iota and
+        // dynamic_reshape whose shape depends on the value of their shape
+        // operands.
+        populateStablehloShapeFolderPatterns(context, &patterns, folderOptions);
+      });
 
-  if (failed(applyPatternsGreedily(func, std::move(patterns), config)))
+  if (failed(applyPatternsGreedily(func, patterns, config)))
     func.emitError("Failed to converge StablehloRefineShapes in ")
         << config.getMaxIterations() << " iterations";
 

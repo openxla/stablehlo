@@ -1416,14 +1416,53 @@ class UniformQuantizedToIntTypeConverter : public TypeConverter {
 #define GEN_PASS_DEF_STABLEHLOLEGALIZEQUANTTOMATHPASS
 #include "stablehlo/transforms/Passes.h.inc"
 
+bool hasQuantizedType(Type type) {
+  if (auto tupleType = dyn_cast<TupleType>(type))
+    return llvm::any_of(tupleType.getTypes(), hasQuantizedType);
+  return isa<quant::QuantizedType>(getElementTypeOrSelf(type));
+}
+
+bool funcHasQuantizedTypesOrOps(func::FuncOp func, Dialect* quantDialect) {
+  auto funcType = func.getFunctionType();
+  if (llvm::any_of(funcType.getInputs(), hasQuantizedType) ||
+      llvm::any_of(funcType.getResults(), hasQuantizedType)) {
+    return true;
+  }
+  bool found = false;
+  func.walk([&](Operation* op) {
+    if (op->getDialect() == quantDialect ||
+        llvm::any_of(op->getOperandTypes(), hasQuantizedType) ||
+        llvm::any_of(op->getResultTypes(), hasQuantizedType)) {
+      found = true;
+      return WalkResult::interrupt();
+    }
+    for (Region& region : op->getRegions()) {
+      for (Block& block : region) {
+        if (llvm::any_of(block.getArgumentTypes(), hasQuantizedType)) {
+          found = true;
+          return WalkResult::interrupt();
+        }
+      }
+    }
+    return WalkResult::advance();
+  });
+  return found;
+}
+
 class StablehloLegalizeQuantToMathPass
     : public impl::StablehloLegalizeQuantToMathPassBase<
           StablehloLegalizeQuantToMathPass> {
  public:
   // Performs conversion of stablehlo quant ops to primitive ops.
   void runOnOperation() override {
-    Operation* op = getOperation();
-    MLIRContext* context = op->getContext();
+    func::FuncOp func = getOperation();
+    MLIRContext* context = func.getContext();
+    auto* quantDialect = context->getLoadedDialect<quant::QuantDialect>();
+    if (!quantDialect || !funcHasQuantizedTypesOrOps(func, quantDialect)) {
+      return;
+    }
+
+    Operation* op = func;
     RewritePatternSet patterns(context);
 
     // Populate stablehlo quant ops conversion patterns.
