@@ -176,6 +176,34 @@ func.func @while_c1(%arg0: tensor<3xf32>) -> tensor<3xf32> {
 
 // -----
 
+func.func @while_c1(%arg0: !stablehlo.future<tensor<i1>>) -> !stablehlo.future<tensor<i1>> {
+  // expected-error @+1 {{expect condition block return a zero-ranked tensor of i1 but got '!stablehlo.future<tensor<i1>>'}}
+  %0 = "stablehlo.while"(%arg0) ({
+  ^bb0(%arg1: !stablehlo.future<tensor<i1>>):
+    "stablehlo.return"(%arg1) : (!stablehlo.future<tensor<i1>>) -> ()
+  },  {
+  ^bb0(%arg1: !stablehlo.future<tensor<i1>>):
+    "stablehlo.return"(%arg1) : (!stablehlo.future<tensor<i1>>) -> ()
+  }) : (!stablehlo.future<tensor<i1>>) -> !stablehlo.future<tensor<i1>>
+  func.return %0 : !stablehlo.future<tensor<i1>>
+}
+
+// -----
+
+func.func @while_c1(%arg0: !stablehlo.token) -> !stablehlo.token {
+  // expected-error @+1 {{expect condition block return a zero-ranked tensor of i1 but got '!stablehlo.token'}}
+  %0 = "stablehlo.while"(%arg0) ({
+  ^bb0(%arg1: !stablehlo.token):
+    "stablehlo.return"(%arg1) : (!stablehlo.token) -> ()
+  },  {
+  ^bb0(%arg1: !stablehlo.token):
+    "stablehlo.return"(%arg1) : (!stablehlo.token) -> ()
+  }) : (!stablehlo.token) -> !stablehlo.token
+  func.return %0 : !stablehlo.token
+}
+
+// -----
+
 func.func @while_c2(%arg0: tensor<3xf32>) -> tensor<3xf32> {
   %cst_0 = arith.constant dense<0> : tensor<1xi32>
   %cst_1 = arith.constant dense<[100, 100]> : tensor<2xi32>

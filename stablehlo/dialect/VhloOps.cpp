@@ -397,6 +397,19 @@ LogicalResult verifyConstraint_1_21_0(mlir::Operation* op,
   return success();
 }
 
+LogicalResult verifyConstraint_1_28_0(mlir::Operation* op,
+                                      Version targetVersion) {
+  // `func.return` also maps to `vhlo.return_v1`, and could return futures
+  // before v1.28.0. Only `stablehlo.return` is newly allowed to do so.
+  if (isa<ReturnOpV1>(op) && isa_and_present<FuncOpV1>(op->getParentOp()))
+    return success();
+  if (targetVersion < Version(1, 28, 0) &&
+      (llvm::any_of(op->getOperandTypes(), llvm::IsaPred<FutureV1Type>) ||
+       llvm::any_of(op->getResultTypes(), llvm::IsaPred<FutureV1Type>)))
+    return failure();
+  return success();
+}
+
 }  // namespace
 
 LogicalResult AllReduceOpV1::validateConstraint(mlir::Operation* op,
@@ -434,6 +447,11 @@ LogicalResult ReduceWindowOpV1::validateConstraint(mlir::Operation* op,
   return verifyConstraint_0_17_0(op, targetVersion);
 }
 
+LogicalResult ReturnOpV1::validateConstraint(mlir::Operation* op,
+                                             Version targetVersion) {
+  return verifyConstraint_1_28_0(op, targetVersion);
+}
+
 LogicalResult ScatterOpV1::validateConstraint(mlir::Operation* op,
                                               Version targetVersion) {
   return verifyConstraint_0_17_0(op, targetVersion);
@@ -449,6 +467,11 @@ LogicalResult CustomCallOpV1::validateConstraint(mlir::Operation* op,
   if (failed(verifyConstraint_1_17_0(op, targetVersion))) return failure();
   if (failed(verifyConstraint_1_3_0(op, targetVersion))) return failure();
   return success();
+}
+
+LogicalResult WhileOpV1::validateConstraint(mlir::Operation* op,
+                                            Version targetVersion) {
+  return verifyConstraint_1_28_0(op, targetVersion);
 }
 
 }  // namespace vhlo
