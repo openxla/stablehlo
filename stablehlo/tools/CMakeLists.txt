@@ -59,21 +59,16 @@ target_link_libraries(stablehlo-translate PRIVATE
   MLIRTransforms
   MLIRTranslateLib
   MLIRRegisterAllDialects
-  MLIRRegisterAllExtensions
-  MLIRRegisterAllPasses
   CheckOps
   InterpreterOps
   StablehloOps
   StablehloReferenceApi
   StablehloReferenceErrors
-  StablehloReferenceOps
-  StablehloReferenceProcessGrid
   StablehloReferenceScope
   StablehloReferenceTensor
   StablehloReferenceValue
   StablehloRegister
   StablehloSerialization
-  VhloOps
 )
 
 mlir_check_all_link_libraries(stablehlo-translate)
@@ -81,13 +76,11 @@ mlir_check_all_link_libraries(stablehlo-translate)
 # stablehlo-lsp-server
 set(LIBS
         ${dialect_libs}
-        ${conversion_libs}
         ${extension_libs}
         MLIRLspServerLib
         StablehloRegister
         MLIRRegisterAllDialects
         MLIRRegisterAllExtensions
-        MLIRRegisterAllPasses
         )
 add_llvm_executable(stablehlo-lsp-server StablehloLspServerMain.cpp)
 llvm_update_compile_flags(stablehlo-lsp-server)
