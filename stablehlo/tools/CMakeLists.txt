@@ -33,6 +33,7 @@ set(LIBS
         MLIRRegisterAllExtensions
         MLIRRegisterAllPasses
         StablehloRegister
+        StablehloRevision
         StablehloTestUtils
         StablehloPasses
         CheckOps
@@ -68,6 +69,7 @@ target_link_libraries(stablehlo-translate PRIVATE
   StablehloReferenceTensor
   StablehloReferenceValue
   StablehloRegister
+  StablehloRevision
   StablehloSerialization
 )
 
@@ -79,6 +81,7 @@ set(LIBS
         ${extension_libs}
         MLIRLspServerLib
         StablehloRegister
+        StablehloRevision
         MLIRRegisterAllDialects
         MLIRRegisterAllExtensions
         )
