@@ -44,9 +44,8 @@ struct StablehloTargetIndependentOptimizationPass
   explicit StablehloTargetIndependentOptimizationPass()
       : StablehloTargetIndependentOptimizationPassBase() {}
 
-  void runOnOperation() override {
-    MLIRContext* context = &getContext();
-    RewritePatternSet patterns(context);
+  LogicalResult initialize(MLIRContext* context) override {
+    RewritePatternSet patterns_(context);
 
     StablehloAggressiveFolderPassOptions folderOptions{
         /*assumeNoUndeclaredSideEffects=*/assumeNoUndeclaredSideEffects,
@@ -57,17 +56,21 @@ struct StablehloTargetIndependentOptimizationPass
         /*foldOpElementLimit=*/foldOpElementLimit,
     };
 
-    populateStablehloAggressiveFolderPatterns(context, &patterns, folderOptions,
-                                              /*benefit=*/2);
-    populateStablehloCanonicalizationPatterns(context, &patterns,
+    populateStablehloAggressiveFolderPatterns(context, &patterns_,
+                                              folderOptions, /*benefit=*/2);
+    populateStablehloCanonicalizationPatterns(context, &patterns_,
                                               simplificationOptions);
+    patterns = std::move(patterns_);
+    return success();
+  }
 
-    if (failed(applyPatternsGreedily(getOperation(), std::move(patterns),
-                                     rewriteConfig)))
+  void runOnOperation() override {
+    if (failed(applyPatternsGreedily(getOperation(), patterns, rewriteConfig)))
       signalPassFailure();
   }
 
  private:
+  FrozenRewritePatternSet patterns;
   GreedyRewriteConfig rewriteConfig;
 };
 

@@ -1717,22 +1717,23 @@ struct StablehloAggressiveSimplificationPass
   explicit StablehloAggressiveSimplificationPass()
       : StablehloAggressiveSimplificationPassBase() {}
 
-  void runOnOperation() override {
-    MLIRContext* context = &getContext();
-    RewritePatternSet patterns(context);
-
+  LogicalResult initialize(MLIRContext* context) override {
+    RewritePatternSet patterns_(context);
     StablehloAggressiveSimplificationPassOptions options{
         /*foldOpElementLimit=*/foldOpElementLimit,
     };
+    populateStablehloCanonicalizationPatterns(context, &patterns_, options);
+    patterns = std::move(patterns_);
+    return success();
+  }
 
-    populateStablehloCanonicalizationPatterns(context, &patterns, options);
-
-    if (failed(applyPatternsGreedily(getOperation(), std::move(patterns),
-                                     rewriteConfig)))
+  void runOnOperation() override {
+    if (failed(applyPatternsGreedily(getOperation(), patterns, rewriteConfig)))
       signalPassFailure();
   }
 
  private:
+  FrozenRewritePatternSet patterns;
   GreedyRewriteConfig rewriteConfig;
 };
 

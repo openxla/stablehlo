@@ -13,6 +13,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ==============================================================================*/
 
+#include <memory>
 #include <utility>
 
 #include "llvm/ADT/STLExtras.h"
@@ -27,6 +28,7 @@ limitations under the License.
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/Region.h"
 #include "mlir/Pass/Pass.h"
+#include "mlir/Rewrite/FrozenRewritePatternSet.h"
 #include "mlir/Support/LLVM.h"
 #include "mlir/Support/LogicalResult.h"
 #include "mlir/Transforms/DialectConversion.h"
@@ -105,42 +107,52 @@ struct StablehloConvertToSignlessPass
     : public impl::StablehloConvertToSignlessPassBase<
           StablehloConvertToSignlessPass> {
   using StablehloConvertToSignlessPassBase::StablehloConvertToSignlessPassBase;
-  void runOnOperation() override {
-    auto& context = getContext();
-    ConversionTarget target(context);
 
-    stablehlo::RemoveSignTypeConverter converter;
-    target.markUnknownOpDynamicallyLegal([&](auto op) {
-      return converter.isLegal(op->getOperandTypes()) &&
-             converter.isLegal(op->getResultTypes());
+  LogicalResult initialize(MLIRContext* context) override {
+    converter = std::make_shared<stablehlo::RemoveSignTypeConverter>();
+    target = std::make_shared<ConversionTarget>(*context);
+    auto* conv = converter.get();
+    target->markUnknownOpDynamicallyLegal([conv](Operation* op) {
+      return conv->isLegal(op->getOperandTypes()) &&
+             conv->isLegal(op->getResultTypes());
     });
-    target.addDynamicallyLegalOp<func::FuncOp>([&](func::FuncOp op) {
-      return converter.isSignatureLegal(op.getFunctionType());
+    target->addDynamicallyLegalOp<func::FuncOp>([conv](func::FuncOp op) {
+      return conv->isSignatureLegal(op.getFunctionType());
     });
-    target.addDynamicallyLegalOp<arith::ConstantOp>([&](arith::ConstantOp op) {
-      return converter.isLegal(op.getType()) &&
-             converter.isLegal(op.getValue().getType());
-    });
-    target.addDynamicallyLegalOp<stablehlo::ConstantOp>(
-        [&](stablehlo::ConstantOp op) {
-          return converter.isLegal(op.getType()) &&
-                 converter.isLegal(op.getValue().getType());
+    target->addDynamicallyLegalOp<arith::ConstantOp>(
+        [conv](arith::ConstantOp op) {
+          return conv->isLegal(op.getType()) &&
+                 conv->isLegal(op.getValue().getType());
+        });
+    target->addDynamicallyLegalOp<stablehlo::ConstantOp>(
+        [conv](stablehlo::ConstantOp op) {
+          return conv->isLegal(op.getType()) &&
+                 conv->isLegal(op.getValue().getType());
         });
 
-    RewritePatternSet patterns(&getContext());
-    patterns
+    RewritePatternSet patterns_(context);
+    patterns_
         .add<ConvertToSignless, ConvertConstantToSignless<arith::ConstantOp>,
-             ConvertConstantToSignless<stablehlo::ConstantOp>>(converter,
-                                                               &context);
+             ConvertConstantToSignless<stablehlo::ConstantOp>>(*converter,
+                                                               context);
     // FuncOp is special as it has type encoding via attributes.
-    populateFunctionOpInterfaceTypeConversionPattern<func::FuncOp>(patterns,
-                                                                   converter);
+    populateFunctionOpInterfaceTypeConversionPattern<func::FuncOp>(patterns_,
+                                                                   *converter);
+    patterns = std::move(patterns_);
+    return success();
+  }
 
+  void runOnOperation() override {
     auto module = getOperation();
-    if (failed(applyFullConversion(module, target, std::move(patterns)))) {
+    if (failed(applyFullConversion(module, *target, patterns))) {
       signalPassFailure();
     }
   }
+
+ private:
+  std::shared_ptr<stablehlo::RemoveSignTypeConverter> converter;
+  std::shared_ptr<ConversionTarget> target;
+  FrozenRewritePatternSet patterns;
 };
 
 }  // namespace
