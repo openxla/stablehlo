@@ -61,25 +61,11 @@ bool allFromVhlo(ArrayRef<TypeOrAttr> range) {
 }
 
 Type convertTypeToBuiltinForPrint(Type type) {
-  struct VhloToBuiltinPrintConverter : VhloTypeConverter {
-    VhloToBuiltinPrintConverter() : VhloTypeConverter() {
-      addVhloToBuiltinConversions();
-    }
-    Attribute convertEncoding(Attribute attr) const override { return attr; }
-  };
-  VhloToBuiltinPrintConverter conv;
-  return conv.convertType(type);
+  return convertVhloToBuiltinType(type);
 }
 
 Type convertTypeToVhloForParse(Type type) {
-  struct BuiltinToVhloParseConverter : VhloTypeConverter {
-    BuiltinToVhloParseConverter() : VhloTypeConverter() {
-      addBuiltinToVhloConversions();
-    }
-    Attribute convertEncoding(Attribute attr) const override { return attr; }
-  };
-  BuiltinToVhloParseConverter conv;
-  return conv.convertType(type);
+  return convertBuiltinToVhloType(type);
 }
 
 }  // namespace
@@ -314,14 +300,10 @@ Type getVhloElementType(Type tensorType) {
 
 bool checkIfOperandAndResultElementTypesMatch(TypeRange operandTypes,
                                               TypeRange resultTypes) {
-  auto inputElementTypes = llvm::map_to_vector(
-      operandTypes, [](Type t) { return getVhloElementType(t); });
-  auto resultElementTypes = llvm::map_to_vector(
-      resultTypes, [](Type t) { return getVhloElementType(t); });
-
-  return llvm::all_of(
-      llvm::zip(inputElementTypes, resultElementTypes),
-      [&](auto pair) { return std::get<0>(pair) == std::get<1>(pair); });
+  return llvm::all_of(llvm::zip(operandTypes, resultTypes), [](auto pair) {
+    return getVhloElementType(std::get<0>(pair)) ==
+           getVhloElementType(std::get<1>(pair));
+  });
 }
 
 // Allow mismatched operand and result types in reduce ops in v0.17.0
