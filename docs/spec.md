@@ -73,7 +73,7 @@ with HLO ([#425](https://github.com/openxla/stablehlo/issues/425),
 ### Identifiers
 
 ```ebnf
-FuncId  ::= '@' letter {letter | digit}
+FuncId  ::= '@' (letter {letter | digit} | StringLiteral)
 ValueId ::= '%' digit {digit}
           | '%' letter {letter | digit}
 letter  ::= 'a' | ... | 'z' | 'A' | ... | 'Z' | '_'
@@ -84,6 +84,7 @@ digit   ::= '0' | ... | '9'
 languages, with two peculiarities: 1) all identifiers have sigils which
 distinguish different kinds of identifiers, 2) value identifiers can be
 completely numeric to simplify generation of StableHLO programs.
+Function names can be quoted, for example `@"<lambda>"`.
 
 ### Types
 
@@ -217,7 +218,7 @@ constraints:
   * (C13) `dim(self, quantization_dimension) = size(scales)`.
 
 ```ebnf
-TokenType ::= 'token'
+TokenType ::= '!stablehlo.token'
 ```
 
 **Token types** represent tokens, i.e. opaque values produced and consumed
@@ -245,7 +246,7 @@ write the content inside buffers. See [custom_call](#custom_call) for more
 detail.
 
 ```ebnf
-FutureType ::= 'future' '<' FutureElementTypes '>'
+FutureType ::= '!stablehlo.future' '<' FutureElementTypes '>'
 FutureElementTypes ::= TensorType {',' TensorType}
 ```
 
@@ -288,7 +289,9 @@ values of type `tensor<T>`).
   one of the supported bit widths (`2`, `4`, `8`, `16`, `32` or `64`).
   Signed `siN` types represent integer values from `-2^(N-1)` to `2^(N-1)-1`
   inclusive, and unsigned `uiN` types represent integer values from `0` to
-  `2^N-1` inclusive.
+  `2^N-1` inclusive. In MLIR assembly, StableHLO uses the signless integer
+  type `iN` for `siN` (for example, `tensor<i32>` for a signed 32-bit scalar)
+  and `uiN` for unsigned integers.
 * **Floating-point types** can be one of the following:
   * `f8E3M4`, `f8E4M3` and `f8E5M2` 8-bit floating point numbers following
     IEEE-754 conventions.
@@ -539,10 +542,9 @@ have the following constraints:
 
 ```ebnf
 TensorConstant ::= TensorLiteral ':' TensorType
-TensorLiteral  ::= 'dense' '<' (DenseLiteral | ElementLiteral) '>'
-DenseLiteral   ::= DenseDimension | DenseElements
-DenseDimension ::= '[' [DenseLiteral {',' DenseLiteral}] ']'
-DenseElements  ::= [ElementLiteral {',' ElementLiteral}]
+TensorLiteral  ::= 'dense' '<' [DenseLiteral | HexLiteral] '>'
+DenseLiteral   ::= ElementLiteral | '[' [DenseLiteral {',' DenseLiteral}] ']'
+HexLiteral     ::= '"' '0x' {hexadecimalDigit hexadecimalDigit} '"'
 ElementLiteral ::= BooleanLiteral | IntegerLiteral | FloatLiteral | ComplexLiteral
 ```
 
@@ -551,23 +553,50 @@ NumPy notation. For example, `dense<[[1, 2, 3], [4, 5, 6]]> : tensor<2x3xi32>`
 represents a tensor value with the following mapping from indices to elements:
 `{0, 0} => 1`, `{0, 1} => 2`, `{0, 2} => 3`, `{1, 0} => 4`, `{1, 1} => 5`,
 `{1, 2} => 6`. The order in which these elements are then stored in memory is
-implementation-defined. Tensor constants have the following constraints:
+implementation-defined.
+
+MLIR assembly also supports a quoted hexadecimal encoding of the raw bytes.
+Each pair of hexadecimal digits encodes one byte. Elements are listed in the
+same order as in the nested list notation above. For integer and floating-point
+elements, the bytes are little-endian, with each element padded to a whole
+number of bytes (`ceil(bitwidth / 8)`, including one byte for `i1` and
+other sub-byte types). A complex element encodes the real component followed by
+the imaginary component, each encoded in the same way. This describes the
+literal encoding, not the tensor's in-memory layout.
+
+Let `N` be the product of the tensor dimensions (1 for a rank-zero tensor),
+and let `element_bytes` be the number of bytes per encoded element. A hex
+literal must decode to either `element_bytes` bytes or `N * element_bytes`
+bytes. For example, `dense<"0x0001"> : tensor<i16>` represents 256, and
+`dense<"0x010203"> : tensor<2xi16>` is invalid because it has neither 2 nor
+4 bytes.
+
+A single unbracketed element or a hex literal encoding a single element is a
+splat: its value is repeated across the tensor. For example,
+`dense<1> : tensor<2xi8>` is a splat, but
+`dense<[1]> : tensor<2xi8>` is invalid because a bracketed list must match
+the tensor shape.
+
+The empty forms `dense<>` and `dense<"0x">` satisfy (C1) and (C2) if and
+only if `N = 0`, regardless of rank. For other forms, the constraints below
+apply after decoding any hex literal and arranging its elements to match the
+tensor shape, or after expanding any splat:
 
 * (C1) `has_syntax(tensor_literal, element_type(tensor_type))`, where:
   * `has_syntax(element_literal: Syntax, element_type: Type) =
-    is_wellformed(element_literal, type)`.
+    is_wellformed(element_literal, element_type)`.
   * `has_syntax(tensor_literal: List, element_type: Type) =
     has_syntax(tensor_literal..., element_type)`.
 * (C2) `has_shape(tensor_literal, shape(tensor_type))`, where:
   * `has_shape(element_literal: Syntax, []) = true`.
   * `has_shape(tensor_literal: List, shape: List) =
-    size(tensor_literal) = shape[0] and
+    shape != [] and size(tensor_literal) = shape[0] and
     has_shape(tensor_literal..., shape[1:])`.
   * otherwise, `false`.
 
 ```ebnf
 QuantizedTensorConstant ::= QuantizedTensorLiteral ':' QuantizedTensorType
-QuantizedTensorLiteral  ::= 'dense' '<' (DenseLiteral | ElementLiteral) '>'
+QuantizedTensorLiteral  ::= TensorLiteral
 ```
 
 **Quantized tensor constants** represent quantized tensor values using the same
