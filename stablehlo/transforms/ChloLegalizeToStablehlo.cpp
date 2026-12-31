@@ -2349,8 +2349,17 @@ LogicalResult handleRaggedDotMode1(mlir::chlo::RaggedDotOp op,
     return rewriter.notifyMatchFailure(op, "dynamic group count not supported");
   }
   if (g == 0) {
-    rewriter.replaceOpWithNewOp<mlir::stablehlo::ConstantOp>(
-        op, rewriter.getZeroAttr(op.getResult().getType()));
+    auto resultTy = cast<ShapedType>(op.getResult().getType());
+    if (!resultTy.hasStaticShape()) {
+      return rewriter.notifyMatchFailure(
+          op, "zero groups with dynamic result shape not supported");
+    }
+    TypedAttr zeroAttr = rewriter.getZeroAttr(resultTy);
+    if (!zeroAttr) {
+      return rewriter.notifyMatchFailure(
+          op, "zero groups with unsupported result type");
+    }
+    rewriter.replaceOpWithNewOp<mlir::stablehlo::ConstantOp>(op, zeroAttr);
     return success();
   }
 
@@ -2594,8 +2603,17 @@ LogicalResult handleRaggedDotMode2(mlir::chlo::RaggedDotOp op,
     return rewriter.notifyMatchFailure(op, "dynamic group count not supported");
   }
   if (g == 0) {
-    rewriter.replaceOpWithNewOp<mlir::stablehlo::ConstantOp>(
-        op, rewriter.getZeroAttr(op.getResult().getType()));
+    auto resultTy = cast<ShapedType>(op.getResult().getType());
+    if (!resultTy.hasStaticShape()) {
+      return rewriter.notifyMatchFailure(
+          op, "zero groups with dynamic result shape not supported");
+    }
+    TypedAttr zeroAttr = rewriter.getZeroAttr(resultTy);
+    if (!zeroAttr) {
+      return rewriter.notifyMatchFailure(
+          op, "zero groups with unsupported result type");
+    }
+    rewriter.replaceOpWithNewOp<mlir::stablehlo::ConstantOp>(op, zeroAttr);
     return success();
   }
 
