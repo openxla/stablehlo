@@ -2348,6 +2348,20 @@ LogicalResult handleRaggedDotMode1(mlir::chlo::RaggedDotOp op,
   if (g == ShapedType::kDynamic) {
     return rewriter.notifyMatchFailure(op, "dynamic group count not supported");
   }
+  if (g == 0) {
+    auto resultTy = cast<ShapedType>(op.getResult().getType());
+    if (!resultTy.hasStaticShape()) {
+      return rewriter.notifyMatchFailure(
+          op, "zero groups with dynamic result shape not supported");
+    }
+    TypedAttr zeroAttr = rewriter.getZeroAttr(resultTy);
+    if (!zeroAttr) {
+      return rewriter.notifyMatchFailure(
+          op, "zero groups with unsupported result type");
+    }
+    rewriter.replaceOpWithNewOp<mlir::stablehlo::ConstantOp>(op, zeroAttr);
+    return success();
+  }
 
   RankedTensorType groupSizesTy = cast<RankedTensorType>(groupSizes.getType());
   int64_t groupSizesRank = groupSizesTy.getRank();
@@ -2587,6 +2601,20 @@ LogicalResult handleRaggedDotMode2(mlir::chlo::RaggedDotOp op,
   int64_t g = groupSizesTy.getDimSize(groupSizesRank - 1);
   if (g == ShapedType::kDynamic) {
     return rewriter.notifyMatchFailure(op, "dynamic group count not supported");
+  }
+  if (g == 0) {
+    auto resultTy = cast<ShapedType>(op.getResult().getType());
+    if (!resultTy.hasStaticShape()) {
+      return rewriter.notifyMatchFailure(
+          op, "zero groups with dynamic result shape not supported");
+    }
+    TypedAttr zeroAttr = rewriter.getZeroAttr(resultTy);
+    if (!zeroAttr) {
+      return rewriter.notifyMatchFailure(
+          op, "zero groups with unsupported result type");
+    }
+    rewriter.replaceOpWithNewOp<mlir::stablehlo::ConstantOp>(op, zeroAttr);
+    return success();
   }
 
   // Identify which contracting dimension is the ragged one.
