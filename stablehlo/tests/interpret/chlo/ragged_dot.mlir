@@ -187,3 +187,51 @@ func.func @ragged_dot_mode_1_batching() {
   ]> : tensor<2x11x7xf32>
   func.return
 }
+
+// -----
+
+func.func @ragged_dot_mode_1_complex() {
+  %lhs = stablehlo.constant dense<[[(1.0, 1.0), (2.0, 0.0)], [(3.0, 0.0), (0.0, 1.0)]]> : tensor<2x2xcomplex<f32>>
+  %rhs = stablehlo.constant dense<[
+    [[(1.0, 0.0), (0.0, 0.0)], [(0.0, 0.0), (1.0, 0.0)]],
+    [[(0.0, 2.0), (0.0, 0.0)], [(0.0, 0.0), (0.0, 2.0)]]
+  ]> : tensor<2x2x2xcomplex<f32>>
+  %group_sizes = stablehlo.constant dense<[1, 1]> : tensor<2xi64>
+  %result = "chlo.ragged_dot"(%lhs, %rhs, %group_sizes) {
+    ragged_dot_dimension_numbers = #chlo.ragged_dot<
+      lhs_batching_dimensions = [],
+      rhs_batching_dimensions = [],
+      lhs_contracting_dimensions = [1],
+      rhs_contracting_dimensions = [1],
+      lhs_ragged_dimensions = [0],
+      rhs_group_dimensions = [0]
+    >,
+    precision_config = [#chlo<precision DEFAULT>, #chlo<precision DEFAULT>]
+  } : (tensor<2x2xcomplex<f32>>, tensor<2x2x2xcomplex<f32>>, tensor<2xi64>) -> tensor<2x2xcomplex<f32>>
+  check.expect_almost_eq_const %result, dense<[[(1.0, 1.0), (2.0, 0.0)], [(0.0, 6.0), (-2.0, 0.0)]]> : tensor<2x2xcomplex<f32>>
+  func.return
+}
+
+// -----
+
+func.func @ragged_dot_mode_2_complex() {
+  %lhs = stablehlo.constant dense<[[(1.0, 1.0), (2.0, 0.0)], [(3.0, 0.0), (0.0, 1.0)]]> : tensor<2x2xcomplex<f32>>
+  %rhs = stablehlo.constant dense<[[(0.0, 1.0), (0.0, 0.0)], [(0.0, 0.0), (0.0, 1.0)]]> : tensor<2x2xcomplex<f32>>
+  %group_sizes = stablehlo.constant dense<[1, 1]> : tensor<2xi64>
+  %result = "chlo.ragged_dot"(%lhs, %rhs, %group_sizes) {
+    ragged_dot_dimension_numbers = #chlo.ragged_dot<
+      lhs_batching_dimensions = [],
+      rhs_batching_dimensions = [],
+      lhs_contracting_dimensions = [1],
+      rhs_contracting_dimensions = [0],
+      lhs_ragged_dimensions = [1],
+      rhs_group_dimensions = []
+    >,
+    precision_config = [#chlo<precision DEFAULT>, #chlo<precision DEFAULT>]
+  } : (tensor<2x2xcomplex<f32>>, tensor<2x2xcomplex<f32>>, tensor<2xi64>) -> tensor<2x2x2xcomplex<f32>>
+  check.expect_almost_eq_const %result, dense<[
+    [[(-1.0, 1.0), (0.0, 0.0)], [(0.0, 3.0), (0.0, 0.0)]],
+    [[(0.0, 0.0), (0.0, 2.0)], [(0.0, 0.0), (-1.0, 0.0)]]
+  ]> : tensor<2x2x2xcomplex<f32>>
+  func.return
+}

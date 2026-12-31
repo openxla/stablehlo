@@ -5560,6 +5560,108 @@ func.func @ragged_dot_mode_2_rank_lhs_lt_rhs(%lhs : tensor<2x3xf32>, %rhs : tens
 
 // -----
 
+// CHECK-LABEL:   func.func @ragged_dot_mode_1_complex(
+// CHECK-SAME:      %[[ARG0:.*]]: tensor<4x5xcomplex<f32>>,
+// CHECK-SAME:      %[[ARG1:.*]]: tensor<2x5x3xcomplex<f32>>,
+// CHECK-SAME:      %[[ARG2:.*]]: tensor<2xi64>) -> tensor<4x3xcomplex<f32>> {
+// CHECK:           %[[ZERO:.*]] = stablehlo.constant dense<(0.000000e+00,0.000000e+00)> : tensor<4x5xcomplex<f32>>
+// CHECK:           %[[MASKED:.*]] = stablehlo.select %{{.*}}, %[[ARG0]], %[[ZERO]] : tensor<4x5xi1>, tensor<4x5xcomplex<f32>>
+// CHECK:           stablehlo.dot_general %[[MASKED]]
+// CHECK-NOT:       chlo.ragged_dot
+func.func @ragged_dot_mode_1_complex(%lhs : tensor<4x5xcomplex<f32>>, %rhs : tensor<2x5x3xcomplex<f32>>, %group_sizes : tensor<2xi64>) -> tensor<4x3xcomplex<f32>> {
+  %0 = "chlo.ragged_dot"(%lhs, %rhs, %group_sizes) {
+    ragged_dot_dimension_numbers = #chlo.ragged_dot<
+      lhs_batching_dimensions = [],
+      rhs_batching_dimensions = [],
+      lhs_contracting_dimensions = [1],
+      rhs_contracting_dimensions = [1],
+      lhs_ragged_dimensions = [0],
+      rhs_group_dimensions = [0]
+    >,
+    precision_config = [#chlo<precision DEFAULT>, #chlo<precision DEFAULT>]
+  } : (tensor<4x5xcomplex<f32>>, tensor<2x5x3xcomplex<f32>>, tensor<2xi64>) -> tensor<4x3xcomplex<f32>>
+  func.return %0 : tensor<4x3xcomplex<f32>>
+}
+
+// -----
+
+// CHECK-LABEL:   func.func @ragged_dot_mode_1_complex_dynamic(
+// CHECK-SAME:      %[[ARG0:.*]]: tensor<?x5xcomplex<f32>>,
+// CHECK-SAME:      %[[ARG1:.*]]: tensor<2x5x3xcomplex<f32>>,
+// CHECK-SAME:      %[[ARG2:.*]]: tensor<2xi64>) -> tensor<?x3xcomplex<f32>> {
+// CHECK:           %[[ZERO:.*]] = stablehlo.constant dense<(0.000000e+00,0.000000e+00)> : tensor<complex<f32>>
+// CHECK:           %[[ZEROS:.*]] = stablehlo.dynamic_broadcast_in_dim %[[ZERO]], %{{.*}}, dims = [] : (tensor<complex<f32>>, tensor<2xindex>) -> tensor<?x5xcomplex<f32>>
+// CHECK:           %[[MASKED:.*]] = stablehlo.select %{{.*}}, %[[ARG0]], %[[ZEROS]]
+// CHECK:           stablehlo.dot_general %[[MASKED]]
+// CHECK-NOT:       chlo.ragged_dot
+func.func @ragged_dot_mode_1_complex_dynamic(%lhs : tensor<?x5xcomplex<f32>>, %rhs : tensor<2x5x3xcomplex<f32>>, %group_sizes : tensor<2xi64>) -> tensor<?x3xcomplex<f32>> {
+  %0 = "chlo.ragged_dot"(%lhs, %rhs, %group_sizes) {
+    ragged_dot_dimension_numbers = #chlo.ragged_dot<
+      lhs_batching_dimensions = [],
+      rhs_batching_dimensions = [],
+      lhs_contracting_dimensions = [1],
+      rhs_contracting_dimensions = [1],
+      lhs_ragged_dimensions = [0],
+      rhs_group_dimensions = [0]
+    >,
+    precision_config = [#chlo<precision DEFAULT>, #chlo<precision DEFAULT>]
+  } : (tensor<?x5xcomplex<f32>>, tensor<2x5x3xcomplex<f32>>, tensor<2xi64>) -> tensor<?x3xcomplex<f32>>
+  func.return %0 : tensor<?x3xcomplex<f32>>
+}
+
+// -----
+
+// CHECK-LABEL:   func.func @ragged_dot_mode_2_complex(
+// CHECK-SAME:      %[[ARG0:.*]]: tensor<4x5xcomplex<f64>>,
+// CHECK-SAME:      %[[ARG1:.*]]: tensor<5x3xcomplex<f64>>,
+// CHECK-SAME:      %[[ARG2:.*]]: tensor<2xi64>) -> tensor<2x4x3xcomplex<f64>> {
+// CHECK:           %[[ZERO:.*]] = stablehlo.constant dense<(0.000000e+00,0.000000e+00)> : tensor<4x5xcomplex<f64>>
+// CHECK:           %[[MASKED:.*]] = stablehlo.select %{{.*}}, %[[ARG0]], %[[ZERO]] : tensor<4x5xi1>, tensor<4x5xcomplex<f64>>
+// CHECK:           stablehlo.dot_general %[[MASKED]]
+// CHECK-NOT:       chlo.ragged_dot
+func.func @ragged_dot_mode_2_complex(%lhs : tensor<4x5xcomplex<f64>>, %rhs : tensor<5x3xcomplex<f64>>, %group_sizes : tensor<2xi64>) -> tensor<2x4x3xcomplex<f64>> {
+  %0 = "chlo.ragged_dot"(%lhs, %rhs, %group_sizes) {
+    ragged_dot_dimension_numbers = #chlo.ragged_dot<
+      lhs_batching_dimensions = [],
+      rhs_batching_dimensions = [],
+      lhs_contracting_dimensions = [1],
+      rhs_contracting_dimensions = [0],
+      lhs_ragged_dimensions = [1],
+      rhs_group_dimensions = []
+    >,
+    precision_config = [#chlo<precision DEFAULT>, #chlo<precision DEFAULT>]
+  } : (tensor<4x5xcomplex<f64>>, tensor<5x3xcomplex<f64>>, tensor<2xi64>) -> tensor<2x4x3xcomplex<f64>>
+  func.return %0 : tensor<2x4x3xcomplex<f64>>
+}
+
+// -----
+
+// CHECK-LABEL:   func.func @ragged_dot_mode_2_complex_dynamic(
+// CHECK-SAME:      %[[ARG0:.*]]: tensor<?x5xcomplex<f32>>,
+// CHECK-SAME:      %[[ARG1:.*]]: tensor<5x3xcomplex<f32>>,
+// CHECK-SAME:      %[[ARG2:.*]]: tensor<2xi64>) -> tensor<2x?x3xcomplex<f32>> {
+// CHECK:           %[[ZERO:.*]] = stablehlo.constant dense<(0.000000e+00,0.000000e+00)> : tensor<complex<f32>>
+// CHECK:           %[[ZEROS:.*]] = stablehlo.dynamic_broadcast_in_dim %[[ZERO]], %{{.*}}, dims = [] : (tensor<complex<f32>>, tensor<2xindex>) -> tensor<?x5xcomplex<f32>>
+// CHECK:           %[[MASKED:.*]] = stablehlo.select %{{.*}}, %[[ARG0]], %[[ZEROS]]
+// CHECK:           stablehlo.dot_general %[[MASKED]]
+// CHECK-NOT:       chlo.ragged_dot
+func.func @ragged_dot_mode_2_complex_dynamic(%lhs : tensor<?x5xcomplex<f32>>, %rhs : tensor<5x3xcomplex<f32>>, %group_sizes : tensor<2xi64>) -> tensor<2x?x3xcomplex<f32>> {
+  %0 = "chlo.ragged_dot"(%lhs, %rhs, %group_sizes) {
+    ragged_dot_dimension_numbers = #chlo.ragged_dot<
+      lhs_batching_dimensions = [],
+      rhs_batching_dimensions = [],
+      lhs_contracting_dimensions = [1],
+      rhs_contracting_dimensions = [0],
+      lhs_ragged_dimensions = [1],
+      rhs_group_dimensions = []
+    >,
+    precision_config = [#chlo<precision DEFAULT>, #chlo<precision DEFAULT>]
+  } : (tensor<?x5xcomplex<f32>>, tensor<5x3xcomplex<f32>>, tensor<2xi64>) -> tensor<2x?x3xcomplex<f32>>
+  func.return %0 : tensor<2x?x3xcomplex<f32>>
+}
+
+// -----
+
 // CHECK-LABEL:   func.func @ragged_dot_mode_3(
 // CHECK-SAME:      %[[ARG0:.*]]: tensor<2x3x5xf32>,
 // CHECK-SAME:      %[[ARG1:.*]]: tensor<2x5x7xf32>,

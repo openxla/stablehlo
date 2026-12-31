@@ -76,6 +76,19 @@ static void copyDiscardableAttrs(Operation* src, Operation* dst) {
   dst->setDiscardableAttrs(src->getDiscardableAttrDictionary());
 }
 
+// Returns a zero splat of the statically shaped `type`. Unlike
+// `Builder::getZeroAttr`, this also supports complex element types. Returns
+// null if the element type has no zero value.
+static TypedAttr getZeroSplatAttr(OpBuilder& builder, RankedTensorType type) {
+  if (TypedAttr zeroAttr = builder.getZeroAttr(type)) return zeroAttr;
+  auto complexType = dyn_cast<ComplexType>(type.getElementType());
+  if (!complexType) return nullptr;
+  return DenseElementsAttr::get(
+      type, mlir::complex::NumberAttr::get(complexType, /*real=*/0.0,
+                                           /*imag=*/0.0)
+                .getValue());
+}
+
 template <typename FromOpTy, typename ToOpTy>
 struct HloNaryElementwiseAdaptor {
   static ToOpTy createOp(FromOpTy fromOp, Type resultType,
@@ -2400,15 +2413,20 @@ LogicalResult handleRaggedDotMode1(mlir::chlo::RaggedDotOp op,
         rewriter.getI64IntegerAttr(lhsRaggedDimension));
   }
 
+  TypedAttr zeroAttr = getZeroSplatAttr(
+      rewriter, lhsTy.hasStaticShape()
+                    ? lhsTy
+                    : RankedTensorType::get({}, lhsTy.getElementType()));
+  if (!zeroAttr) {
+    return rewriter.notifyMatchFailure(op,
+                                       "lhs element type has no zero value");
+  }
   Value zero;
   if (lhsTy.hasStaticShape()) {
-    zero = mlir::stablehlo::ConstantOp::create(rewriter, op.getLoc(),
-                                               rewriter.getZeroAttr(lhsTy));
+    zero = mlir::stablehlo::ConstantOp::create(rewriter, op.getLoc(), zeroAttr);
   } else {
-    Value scalarZero = mlir::stablehlo::ConstantOp::create(
-        rewriter, op.getLoc(),
-        rewriter.getZeroAttr(
-            RankedTensorType::get({}, lhsTy.getElementType())));
+    Value scalarZero =
+        mlir::stablehlo::ConstantOp::create(rewriter, op.getLoc(), zeroAttr);
     Value lhsShape = shape::ShapeOfOp::create(rewriter, op.getLoc(), lhs);
     zero = mlir::stablehlo::DynamicBroadcastInDimOp::create(
         rewriter, op.getLoc(), lhsTy, scalarZero, lhsShape,
@@ -2650,15 +2668,20 @@ LogicalResult handleRaggedDotMode2(mlir::chlo::RaggedDotOp op,
         rewriter.getI64IntegerAttr(lhsRaggedDimension));
   }
 
+  TypedAttr zeroAttr = getZeroSplatAttr(
+      rewriter, lhsTy.hasStaticShape()
+                    ? lhsTy
+                    : RankedTensorType::get({}, lhsTy.getElementType()));
+  if (!zeroAttr) {
+    return rewriter.notifyMatchFailure(op,
+                                       "lhs element type has no zero value");
+  }
   Value zero;
   if (lhsTy.hasStaticShape()) {
-    zero = mlir::stablehlo::ConstantOp::create(rewriter, op.getLoc(),
-                                               rewriter.getZeroAttr(lhsTy));
+    zero = mlir::stablehlo::ConstantOp::create(rewriter, op.getLoc(), zeroAttr);
   } else {
-    Value scalarZero = mlir::stablehlo::ConstantOp::create(
-        rewriter, op.getLoc(),
-        rewriter.getZeroAttr(
-            RankedTensorType::get({}, lhsTy.getElementType())));
+    Value scalarZero =
+        mlir::stablehlo::ConstantOp::create(rewriter, op.getLoc(), zeroAttr);
     Value lhsShape = shape::ShapeOfOp::create(rewriter, op.getLoc(), lhs);
     zero = mlir::stablehlo::DynamicBroadcastInDimOp::create(
         rewriter, op.getLoc(), lhsTy, scalarZero, lhsShape,
@@ -2885,22 +2908,10 @@ struct ConvertScanOp final : OpConversionPattern<mlir::chlo::ScanOp> {
       auto resultType = cast<RankedTensorType>(op.getResult(i).getType());
       Type outElementType = resultType.getElementType();
       auto scalarType = RankedTensorType::get({}, outElementType);
-      // getZeroAttr returns null for complex element types, so build the
-      // complex zero splat explicitly. Any other element type without a zero
-      // attribute is unsupported, so bail out cleanly instead of asserting.
-      TypedAttr zeroAttr = rewriter.getZeroAttr(scalarType);
+      TypedAttr zeroAttr = getZeroSplatAttr(rewriter, scalarType);
       if (!zeroAttr) {
-        auto complexType = dyn_cast<ComplexType>(outElementType);
-        if (!complexType)
-          return rewriter.notifyMatchFailure(
-              op,
-              "scan output element type has no zero value and is not a "
-              "complex type");
-        zeroAttr = DenseElementsAttr::get(
-            scalarType,
-            mlir::complex::NumberAttr::get(complexType, /*real=*/0.0,
-                                           /*imag=*/0.0)
-                .getValue());
+        return rewriter.notifyMatchFailure(
+            op, "scan output element type has no zero value");
       }
       Value zero = ConstantOp::create(rewriter, loc, zeroAttr);
 
